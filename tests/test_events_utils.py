@@ -62,6 +62,17 @@ class GCloudEventUtilsTests(TestCase):
             event_url = get_event_url("the-kind", "the-reference")
             self.assertEqual(event_url, "https://something.com/example-django-gcp/events/the-kind/the-reference")
 
+    def test_endpoint_with_trailing_slash_in_base_url(self):
+        """Ensure that trailing slashes in base URLs do not produce a double slash in the event URL"""
+        expected_url = "https://something.com/example-django-gcp/events/the-kind/the-reference"
+
+        with self.settings(BASE_URL="https://something.com/"):
+            self.assertEqual(get_event_url("the-kind", "the-reference"), expected_url)
+
+        self.assertEqual(
+            get_event_url("the-kind", "the-reference", base_url="https://something.com/"), expected_url
+        )
+
     def test_make_bare_pubsub_message(self):
         msg = make_pubsub_message({"my": "data"}, DEFAULT_SUBSCRIPTION)
         decoded = json.loads(msg)
