@@ -43,7 +43,7 @@ def get_event_url(event_kind, event_reference, event_parameters=None, url_namesp
                 "Either specify BASE_URL in your settings module, or explicitly pass a base_url parameter to get_push_endpoint()"
             ) from e
 
-    url = base_url + url
+    url = base_url.rstrip("/") + url
 
     logger.debug("Generated webhook endpoint url %s", url)
 
