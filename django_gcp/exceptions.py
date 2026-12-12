@@ -59,3 +59,7 @@ class MissingBlobError(Exception):
 
 class IncompatibleSettingsError(ValueError):
     """Raised when settings values are mutually exclusive"""
+
+
+class IncompleteClearWarning(UserWarning):
+    """Issued when ``collectstatic --clear`` leaves files in a store because they lie beneath directories"""
