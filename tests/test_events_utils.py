@@ -69,9 +69,7 @@ class GCloudEventUtilsTests(TestCase):
         with self.settings(BASE_URL="https://something.com/"):
             self.assertEqual(get_event_url("the-kind", "the-reference"), expected_url)
 
-        self.assertEqual(
-            get_event_url("the-kind", "the-reference", base_url="https://something.com/"), expected_url
-        )
+        self.assertEqual(get_event_url("the-kind", "the-reference", base_url="https://something.com/"), expected_url)
 
     def test_make_bare_pubsub_message(self):
         msg = make_pubsub_message({"my": "data"}, DEFAULT_SUBSCRIPTION)
