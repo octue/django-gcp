@@ -42,6 +42,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.0.1
         with:
+          # Keep this version in step with the uv version shipped in the dev image
+          version: "0.13.12"
           enable-cache: false
           python-version: 3.13
 
