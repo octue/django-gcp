@@ -230,10 +230,6 @@ class GoogleCloudStorage(CompressStorageMixin, Storage):  # pylint: disable=abst
             pass
 
     def exists(self, name):
-        """Return True if a blob has the given name, or if any blob lies beneath the name as a directory
-
-        An empty name refers to the bucket itself.
-        """
         if not name:  # root element aka the bucket
             try:
                 self.client.get_bucket(self.bucket)
@@ -242,15 +238,7 @@ class GoogleCloudStorage(CompressStorageMixin, Storage):  # pylint: disable=abst
                 return False
 
         name = self._normalize_name(clean_name(name))
-        if self.bucket.get_blob(name):
-            return True
-
-        # Cloud Storage has no directories, so a name with blobs beneath it is treated as an
-        # existing directory, as it would be on a filesystem. Django's collectstatic command
-        # relies on this to descend into directories when clearing a store. See
-        #   - https://github.com/octue/django-gcp/issues/125
-        prefix = name if not name or name.endswith("/") else f"{name}/"
-        return any(self.bucket.list_blobs(prefix=prefix, max_results=1))
+        return bool(self.bucket.get_blob(name))
 
     def listdir(self, path):
         prefix = self._normalize_name(clean_name(path))
