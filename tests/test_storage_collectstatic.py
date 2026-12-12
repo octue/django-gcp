@@ -4,7 +4,7 @@
 from datetime import datetime, timedelta
 from io import BytesIO, StringIO
 import os
-from unittest import expectedFailure, mock
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.apps import apps
@@ -52,19 +52,23 @@ class FakeBucket:
             raise NotFound(f"No such object: {name}")
         del self.blobs[name]
 
-    def list_blobs(self, prefix="", delimiter="/"):
-        """List as Cloud Storage does: blobs directly beneath the prefix, and deeper ones as prefixes"""
+    def list_blobs(self, prefix="", delimiter=None, max_results=None):
+        """List as Cloud Storage does
+
+        Without a delimiter, every blob whose name begins with the prefix is listed. With one,
+        only the blobs directly beneath the prefix are listed, and deeper ones appear as prefixes.
+        """
         blobs = []
         prefixes = set()
         for name, blob in self.blobs.items():
             if not name.startswith(prefix):
                 continue
-            directory, separator, _ = name[len(prefix) :].partition(delimiter)
+            directory, separator, _ = name[len(prefix) :].partition(delimiter) if delimiter else ("", "", "")
             if separator:
                 prefixes.add(prefix + directory + delimiter)
             else:
                 blobs.append(blob)
-        return FakeBlobIterator(blobs, prefixes)
+        return FakeBlobIterator(blobs[:max_results], prefixes)
 
 
 class FakeBlob:
@@ -170,6 +174,25 @@ class CollectStaticTests(TestCase):
 
         self.assertIn("0 static files copied", self._collectstatic())
 
+    def test_directory_exists_only_by_its_whole_name(self):
+        """A directory exists by its whole name, not by a leading part of that name"""
+        self._collectstatic()
+
+        self.assertTrue(self.storage.exists("django_gcp"))
+        self.assertFalse(self.storage.exists("django_gc"))
+
+    def test_name_of_directory_is_unavailable_without_file_overwrite(self):
+        """Where files must not overwrite each other, a file named as an existing directory is renamed"""
+        self._collectstatic()
+        storage = gcloud.GoogleCloudStorage(store_key="staticfiles", file_overwrite=False)
+        storage._bucket = self.bucket  # pylint: disable=protected-access
+
+        name = storage.save("django_gcp", BytesIO(b"contents"))
+
+        self.assertNotEqual(name, "django_gcp")
+        self.assertTrue(name.startswith("django_gcp_"))
+        self.assertIn(name, self.bucket.blobs)
+
     def _collectstatic_clear_with_orphan(self, orphan):
         """Collect, add a blob that corresponds to no static file, then collect again with ``--clear``
 
@@ -189,14 +212,11 @@ class CollectStaticTests(TestCase):
 
         self.assertEqual(cleared, collected)
 
-    @expectedFailure
     def test_collectstatic_clear_removes_orphaned_files_in_directories(self):
-        """With ``--clear``, an orphaned blob beneath a directory should also be deleted
+        """With ``--clear``, an orphaned blob beneath a directory is also deleted
 
-        This is a known defect. The command descends into a directory only if the store reports
-        that the directory exists, and ``GoogleCloudStorage.exists`` reports ``False`` for any
-        name that is a prefix of blobs rather than a blob. Remove ``expectedFailure`` when the
-        defect is fixed.
+        The command descends into a directory only if the store reports that the directory
+        exists, so the store must report a name that has blobs beneath it as existing.
         """
         collected, cleared = self._collectstatic_clear_with_orphan("removed_app/nested/orphan.js")
 

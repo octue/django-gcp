@@ -203,6 +203,61 @@ class GCloudStorageTests(GCloudTestCase):
         self.assertFalse(self.storage.exists(self.filename))
         self.storage._bucket.get_blob.assert_called_with(self.filename)
 
+    def test_exists_for_directory(self):
+        """A name with no blob of its own exists if blobs lie beneath it, as a directory does on a filesystem
+
+        Django's collectstatic command relies on this to descend into directories when clearing a store.
+        """
+        self.storage._bucket = mock.MagicMock()
+        self.storage._bucket.get_blob.return_value = None
+        self.storage._bucket.list_blobs.return_value = iter([mock.MagicMock(spec=Blob)])
+
+        self.assertTrue(self.storage.exists("some/directory"))
+        self.storage._bucket.list_blobs.assert_called_with(prefix="some/directory/", max_results=1)
+
+    def test_exists_for_directory_with_trailing_slash(self):
+        """A trailing slash on the name is not doubled in the prefix that is searched"""
+        self.storage._bucket = mock.MagicMock()
+        self.storage._bucket.get_blob.return_value = None
+        self.storage._bucket.list_blobs.return_value = iter([mock.MagicMock(spec=Blob)])
+
+        self.assertTrue(self.storage.exists("some/directory/"))
+        self.storage._bucket.list_blobs.assert_called_with(prefix="some/directory/", max_results=1)
+
+    def test_exists_for_directory_within_location(self):
+        """The search is made beneath the store's location, and does not match a sibling of the location"""
+        storage = gcloud.GoogleCloudStorage(store_key="default", bucket_name=self.bucket_name, location="static")
+        storage._bucket = mock.MagicMock()
+        storage._bucket.get_blob.return_value = None
+        storage._bucket.list_blobs.return_value = iter([mock.MagicMock(spec=Blob)])
+
+        self.assertTrue(storage.exists("directory"))
+        storage._bucket.list_blobs.assert_called_with(prefix="static/directory/", max_results=1)
+
+    def test_exists_for_name_equivalent_to_root(self):
+        """A name that normalises to the root of the bucket is searched without a leading slash"""
+        self.storage._bucket = mock.MagicMock()
+        self.storage._bucket.get_blob.return_value = None
+        self.storage._bucket.list_blobs.return_value = iter([mock.MagicMock(spec=Blob)])
+
+        self.assertTrue(self.storage.exists("."))
+        self.storage._bucket.list_blobs.assert_called_with(prefix="", max_results=1)
+
+    def test_exists_for_missing_name(self):
+        """A name with neither a blob of its own nor blobs beneath it does not exist"""
+        self.storage._bucket = mock.MagicMock()
+        self.storage._bucket.get_blob.return_value = None
+        self.storage._bucket.list_blobs.return_value = iter([])
+
+        self.assertFalse(self.storage.exists("some/directory"))
+
+    def test_exists_does_not_list_blobs_for_an_existing_blob(self):
+        """The search beneath the name costs a further request, so is made only when no blob has the name"""
+        self.storage._bucket = mock.MagicMock()
+
+        self.assertTrue(self.storage.exists(self.filename))
+        self.storage._bucket.list_blobs.assert_not_called()
+
     def test_exists_no_bucket(self):
         # exists('') should return False if the bucket doesn't exist
         self.storage._client = mock.MagicMock()
