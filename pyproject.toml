@@ -38,7 +38,7 @@ Repository = "https://github.com/octue/django-gcp"
 [dependency-groups]
 dev = [
 "django-unfold>=0.90,<1",
-"ruff>=0.17,<0.18",
+"ruff==0.17.6",  # Pinned to match the ruff version provided by the devcontainer image (see .devcontainer/Dockerfile)
 "coverage>=7.6,<8",
 "django-debug-toolbar>=9,<10",
 "django-extensions>=4.0,<5",
