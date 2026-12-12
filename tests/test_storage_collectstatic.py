@@ -4,7 +4,8 @@
 from datetime import datetime, timedelta
 from io import BytesIO, StringIO
 import os
-from unittest import expectedFailure, mock
+from unittest import mock
+import warnings
 from zoneinfo import ZoneInfo
 
 from django.apps import apps
@@ -13,6 +14,7 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from google.cloud.exceptions import NotFound
 
+from django_gcp.exceptions import IncompleteClearWarning
 from django_gcp.storage import gcloud
 
 UTC = ZoneInfo("UTC")
@@ -170,6 +172,23 @@ class CollectStaticTests(TestCase):
 
         self.assertIn("0 static files copied", self._collectstatic())
 
+    def test_collectstatic_uploads_a_file_named_as_an_existing_directory(self):
+        """A static file is uploaded where blobs already lie beneath its name as a directory
+
+        Cloud Storage allows a blob named ``a`` beside a blob named ``a/b``. The command asks the
+        store whether the file exists before asking for its modification time, so the store must
+        report that the file does not exist, as Cloud Storage itself does.
+        """
+        beneath = f"{WIDGET_SCRIPT}/beneath.txt"
+        FakeBlob(beneath, self.bucket).upload_from_file(BytesIO(b"beneath"))
+        self.assertFalse(self.storage.exists(WIDGET_SCRIPT))
+
+        self._collectstatic()
+
+        with open(finders.find(WIDGET_SCRIPT), "rb") as source:
+            self.assertEqual(self.bucket.blobs[WIDGET_SCRIPT].contents, source.read())
+        self.assertEqual(self.bucket.blobs[beneath].contents, b"beneath")
+
     def _collectstatic_clear_with_orphan(self, orphan):
         """Collect, add a blob that corresponds to no static file, then collect again with ``--clear``
 
@@ -185,19 +204,65 @@ class CollectStaticTests(TestCase):
 
     def test_collectstatic_clear_removes_orphaned_files(self):
         """With ``--clear``, a blob that no longer corresponds to a static file is deleted before the upload"""
-        collected, cleared = self._collectstatic_clear_with_orphan("orphan.css")
+        with self.assertWarns(IncompleteClearWarning):
+            collected, cleared = self._collectstatic_clear_with_orphan("orphan.css")
 
         self.assertEqual(cleared, collected)
 
-    @expectedFailure
-    def test_collectstatic_clear_removes_orphaned_files_in_directories(self):
-        """With ``--clear``, an orphaned blob beneath a directory should also be deleted
+    def test_collectstatic_clear_warns_that_files_in_directories_remain(self):
+        """With ``--clear``, an orphaned blob beneath a directory remains, and a warning names the directory
 
-        This is a known defect. The command descends into a directory only if the store reports
-        that the directory exists, and ``GoogleCloudStorage.exists`` reports ``False`` for any
-        name that is a prefix of blobs rather than a blob. Remove ``expectedFailure`` when the
-        defect is fixed.
+        Cloud Storage has no directories, so the store reports that a directory does not exist,
+        and the command does not descend into it. This limitation is accepted in order to keep
+        ``exists`` consistent with Cloud Storage, so the person running the command must be told.
         """
-        collected, cleared = self._collectstatic_clear_with_orphan("removed_app/nested/orphan.js")
+        with self.assertWarns(IncompleteClearWarning) as warned:
+            collected, cleared = self._collectstatic_clear_with_orphan("removed_app/nested/orphan.js")
 
-        self.assertEqual(cleared, collected)
+        self.assertEqual(cleared, collected | {"removed_app/nested/orphan.js"})
+        message = str(warned.warning)
+        self.assertIn("--clear", message)
+        self.assertIn(f"gs://{self.bucket.name}/removed_app/", message)
+
+    def test_collectstatic_clear_does_not_warn_where_clearing_is_complete(self):
+        """With ``--clear``, no warning is given for a bucket in which no blob lies beneath a directory"""
+        FakeBlob("orphan.css", self.bucket).upload_from_file(BytesIO(b"orphan"))
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", IncompleteClearWarning)
+            self._collectstatic(clear=True)
+
+        self.assertNotIn("orphan.css", self.bucket.blobs)
+
+    def test_collectstatic_clear_warning_names_directories_within_location(self):
+        """The warning gives the full path of each directory, so that it can be deleted from the bucket directly"""
+        self.storage.settings.location = "static"
+        FakeBlob("static/removed_app/orphan.js", self.bucket).upload_from_file(BytesIO(b"orphan"))
+
+        with self.assertWarns(IncompleteClearWarning) as warned:
+            self._collectstatic(clear=True)
+
+        message = str(warned.warning)
+        self.assertIn(f"directly beneath gs://{self.bucket.name}/static/.", message)
+        self.assertIn(f"gs://{self.bucket.name}/static/removed_app/", message)
+
+    def test_collectstatic_clear_warns_in_a_dry_run(self):
+        """A dry run with ``--clear`` gives the same warning as a real run, and changes nothing"""
+        self._collectstatic()
+        FakeBlob("removed_app/orphan.js", self.bucket).upload_from_file(BytesIO(b"orphan"))
+        before = dict(self.bucket.blobs)
+
+        with self.assertWarns(IncompleteClearWarning):
+            self._collectstatic(clear=True, dry_run=True)
+
+        self.assertEqual(self.bucket.blobs, before)
+
+    def test_listing_directories_does_not_warn_outside_collectstatic(self):
+        """Listing the store is an ordinary operation, which warns only while the command is clearing"""
+        self._collectstatic()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", IncompleteClearWarning)
+            directories, _ = self.storage.listdir("")
+
+        self.assertIn("django_gcp", directories)

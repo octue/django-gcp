@@ -88,6 +88,50 @@ STATIC_ROOT = "/static/"
     what `manage.py collectstatic` reads for static uploads. These alias names are fixed by
     Django convention; extra stores can use any name you like.
 
+### Collecting static files
+
+With the `"staticfiles"` alias in place, Django's own command uploads your static files to
+the static bucket:
+
+```bash
+python manage.py collectstatic
+```
+
+On each run, the command uploads the files that are new and the files whose source is more
+recent than the object in the bucket. It leaves all other objects untouched, including
+objects that correspond to static files which you have since removed from your project.
+
+!!! warning
+
+    `collectstatic --clear` does not fully clear a bucket. It deletes only the objects at the
+    root of the bucket, and leaves every object beneath a directory in place, so static files
+    that you have removed from your project remain in the bucket.
+
+    This happens because the command descends into a directory only if the store reports
+    that the directory exists, and Cloud Storage has no directories: given an object named
+    `css/site.css`, no object named `css` exists. The store reports this faithfully, rather
+    than imitating a filesystem.
+
+    When the command leaves objects behind in this way, the store issues an
+    `IncompleteClearWarning` (from `django_gcp.exceptions`) that gives the full path of each
+    directory concerned.
+
+To remove static files that are no longer collected, delete the objects from the bucket
+directly, then collect again. For example, to delete one directory or every object:
+
+```bash
+gcloud storage rm --recursive gs://app-assets-environment-static/removed_app/
+gcloud storage rm "gs://app-assets-environment-static/**"
+```
+
+If the store has a [`location`](#location), its static files lie beneath that path, so
+include it in these commands: the second command would otherwise delete objects outside the
+location too.
+
+Deleting every object leaves a site without static files until the next collection
+completes. A command that collects more quickly and clears at every depth is planned in
+[issue 127](https://github.com/octue/django-gcp/issues/127).
+
 ## Default and extra stores
 
 Any number of extra stores can be added, each corresponding to a different bucket in GCS. Just
