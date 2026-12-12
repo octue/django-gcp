@@ -29,7 +29,8 @@ html.dark {
   --gcp-danger-fg: #f87171;
 }
 
-.gcp-wrapper {
+.gcp-wrapper,
+.gcp-readonly-wrapper {
   max-width: 42rem;
 }
 

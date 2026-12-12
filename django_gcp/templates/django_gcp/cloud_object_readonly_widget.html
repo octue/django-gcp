@@ -1,6 +1,7 @@
 {% load i18n %}
-{# Margins pulled in to overlay django's readonly box #}
-<div class="gcp-wrapper gcp-readonly-wrapper">
+{# Margins pulled in to overlay django's readonly box. This element must not carry the gcp-wrapper class, #}
+{# because cloud_object_widget.js initialises every gcp-wrapper element as an editable widget. #}
+<div class="gcp-readonly-wrapper">
     <div class="gcp-card">
         <div class="gcp-readonly-row">
             <div class="gcp-existing-path">{{ existing_path }}</div>
