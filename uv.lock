@@ -1,5 +1,5 @@
 version = 1
-revision = 2
+revision = 5
 requires-python = ">=3.12, <4"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -41,7 +41,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "(python_full_version < '3.14' and implementation_name != 'PyPy') or (implementation_name != 'PyPy' and platform_python_implementation != 'PyPy')" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -581,7 +581,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=7,<8" },
     { name = "pytest-django", specifier = ">=4.10,<5" },
     { name = "pytest-sugar", specifier = ">=1,<2" },
-    { name = "ruff", specifier = ">=0.17,<0.18" },
+    { name = "ruff", specifier = "==0.17.6" },
     { name = "throttle", specifier = ">=0.2.2,<0.3" },
     { name = "tox", specifier = ">=4.23.2,<5" },
     { name = "werkzeug", specifier = ">=3.1.9,<4" },
@@ -614,7 +614,7 @@ resolution-markers = [
     "python_full_version < '3.13'",
 ]
 dependencies = [
-    { name = "django", marker = "python_full_version < '3.13'" },
+    { name = "django" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5e/a6/d5f7f3bcb0c9da5719dbf32d13a5d4877994975dffae4aeaa2bd7b2d823c/django_unfold-0.110.1.tar.gz", hash = "sha256:8274da7e3c92583c7f875b3ac3ceef0ed75346a1a28b03bede667aba3205e286", size = 1172856, upload-time = "2026-11-01T08:39:32.508Z" }
 wheels = [
@@ -632,7 +632,7 @@ resolution-markers = [
     "python_full_version == '3.13.*'",
 ]
 dependencies = [
-    { name = "django", marker = "python_full_version >= '3.13'" },
+    { name = "django" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3e/c7/52444bdfcea14986a573c70f6b6e98b5fa640242ee4fa6a2104983ec190f/django_unfold-0.112.0.tar.gz", hash = "sha256:ced2ed9cbc27d908a79ba6c0c48f9fc5b9503ca1b80a2cd80206dc4865ef9fc8", size = 1177005, upload-time = "2026-12-07T08:28:31.202Z" }
 wheels = [
