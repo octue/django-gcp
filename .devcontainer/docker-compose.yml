@@ -7,18 +7,15 @@
 #
 #  This setup runs containers on the same network as the database container, with the
 #     network_mode: service:db
-#  definition. This allows "forwardPorts" in devcontainer.json to include 5432 (postgres),
-#  6437 (redis), 8123 (tasks emulator). Use "forwardPorts instead of "ports" properties here,
-#  to enable forwarding from a Codespace (which doesn't work otherwise).
+#  definition. This allows "forwardPorts" in devcontainer.json to include 5432 (postgres) and
+#  8123 (tasks emulator). Use "forwardPorts" instead of "ports" properties here, to enable
+#  forwarding from a Codespace (which doesn't work otherwise).
 
 services:
   web:
     build:
       context: ..
       dockerfile: .devcontainer/Dockerfile
-      args:
-        INSTALL_NODE: 'true'
-        NODE_VERSION: 'lts/*'
 
     environment:
       - DATABASE_URL=postgres://postgres_user:postgres_password@localhost/postgres_db
@@ -65,7 +62,7 @@ services:
       - postgres_data:/var/lib/postgresql
     restart: unless-stopped
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
       timeout: 5s
       retries: 5

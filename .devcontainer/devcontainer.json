@@ -1,99 +1,91 @@
-// For format details, see https://aka.ms/devcontainer.json. For config options, see the README at:
-// https://github.com/microsoft/vscode-dev-containers/tree/v0.187.0/containers/python-3
+// For format details, see https://aka.ms/devcontainer.json
 {
-  "name": "Django GCP",
+	"name": "Django GCP",
 
-  "dockerComposeFile": ["docker-compose.yml", "docker-compose.developer.yml"],
-  "service": "web",
-  "workspaceFolder": "/workspace",
+	"dockerComposeFile": ["docker-compose.yml", "docker-compose.developer.yml"],
+	"service": "web",
+	"workspaceFolder": "/workspace",
 
-  // Set *default* container specific settings.json values on container create.
-  "customizations": {
-    "vscode": {
-      "settings": {
-        "[python]": {
-          "editor.formatOnSave": true,
-          "editor.codeActionsOnSave": {
-            "source.organizeImports": "always",
-            "source.fixAll": "always"
-          },
-          "editor.defaultFormatter": "charliermarsh.ruff"
-        },
-        "austin.mode": "Wall time",
-        "editor.defaultFormatter": "esbenp.prettier-vscode",
-        "editor.formatOnSave": true,
-        "python.locator": "native",
-        "python.testing.pytestEnabled": true,
-        "python.testing.unittestEnabled": false,
-        "terminal.integrated.defaultProfile.linux": "zsh",
-        "ruff.importStrategy": "fromEnvironment"
-      },
+	// Set *default* container specific settings.json values on container create.
+	"customizations": {
+		"vscode": {
+			"settings": {
+				"austin.mode": "Wall time",
+				// Biome formats and lints everything except python (json, yaml, markdown, js, css, ...).
+				// It is installed in the image, and linked here so that the editor uses the same version as the pre-commit hooks.
+				"editor.defaultFormatter": "biomejs.biome",
+				"editor.formatOnSave": true,
+				"editor.codeActionsOnSave": {
+					"source.fixAll.biome": "explicit",
+					"source.organizeImports.biome": "explicit"
+				},
+				"biome.lsp.bin": "/usr/local/bin/biome",
+				// Ruff formats and lints python
+				"[python]": {
+					"editor.defaultFormatter": "charliermarsh.ruff",
+					"editor.codeActionsOnSave": {
+						"source.fixAll.ruff": "always",
+						"source.organizeImports.ruff": "always"
+					}
+				},
+				// `uv sync` installs the ruff version locked by the project to this path (replacing the one shipped
+				// in the image), so the editor uses the same version as the pre-commit hooks and CI
+				"ruff.path": ["/usr/local/bin/ruff"],
+				"python.defaultInterpreterPath": "/usr/local/bin/python",
+				"python.testing.pytestEnabled": true,
+				"python.testing.unittestEnabled": false,
+				"terminal.integrated.defaultProfile.linux": "zsh"
+			},
 
-      // IN ALPHABETIC ORDER: Add the IDs of extensions you want installed when the container is created.
-      "extensions": [
-        "4ops.terraform",
-        "anthropic.claude-code",
-        "charliermarsh.ruff",
-        "erikphansen.vscode-toggle-column-selection",
-        "esbenp.prettier-vscode",
-        "GitHub.copilot",
-        "GitHub.copilot-chat",
-        "github.vscode-github-actions",
-        "irongeek.vscode-env",
-        "ms-python.python",
-        "ms-python.vscode-pylance",
-        "ms-vsliveshare.vsliveshare",
-        "ninoseki.vscode-mogami",
-        "p403n1x87.austin-vscode",
-        "ritwickdey.liveserver",
-        "tamasfe.even-better-toml"
-      ]
-    }
-  },
+			// IN ALPHABETIC ORDER: Add the IDs of extensions you want installed when the container is created.
+			"extensions": [
+				"4ops.terraform",
+				"anthropic.claude-code",
+				"biomejs.biome",
+				"charliermarsh.ruff",
+				"erikphansen.vscode-toggle-column-selection",
+				"GitHub.copilot-chat",
+				"github.vscode-github-actions",
+				"irongeek.vscode-env",
+				"ms-python.python",
+				"ms-python.vscode-pylance",
+				"ms-vsliveshare.vsliveshare",
+				"ninoseki.vscode-mogami",
+				"p403n1x87.austin-vscode",
+				"ritwickdey.liveserver",
+				"tamasfe.even-better-toml"
+			]
+		}
+	},
 
-  // Use 'forwardPorts' to make a list of ports inside the container available locally.
-  "forwardPorts": [5432, 6379, 8000, 8132],
+	// Use 'forwardPorts' to make a list of ports inside the container available locally.
+	"forwardPorts": [5432, 8000, 8123],
 
-  // Use 'postAttachCommand' to run commands after the container is created and attached (ie git is available).
-  // This is preferential to postCreateCommand as invoking git (eg for private poetry installs or addition of
-  // git config preferences) doesn't override injected git configs
-  // https://stackoverflow.com/a/73097009/3556110
-  "postAttachCommand": ". .devcontainer/postattach.sh",
+	// Use 'postAttachCommand' to run commands after the container is created and attached (ie git is available).
+	// This is preferential to postCreateCommand as invoking git (eg for private poetry installs or addition of
+	// git config preferences) doesn't override injected git configs
+	// https://stackoverflow.com/a/73097009/3556110
+	"postAttachCommand": ". .devcontainer/postattach.sh",
 
-  // Comment out connect as root instead. More info: https://aka.ms/vscode-remote/containers/non-root.
-  "remoteUser": "vscode",
+	// Comment out connect as root instead. More info: https://aka.ms/vscode-remote/containers/non-root.
+	"remoteUser": "vscode",
 
-  // Use devcontainer features
-  "features": {
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {},
-    "ghcr.io/devcontainers/features/common-utils:2": {
-      "installZsh": true,
-      "configureZshAsDefaultShell": true,
-      "installOhMyZsh": true,
-      "upgradePackages": true,
-      "username": "vscode",
-      "userUid": "automatic",
-      "userGid": "automatic"
-    },
-    "ghcr.io/devcontainers/features/sshd:1": {},
-    "ghcr.io/devcontainers/features/git:1": {
-      "ppa": true,
-      "version": "os-provided"
-    },
-    "ghcr.io/devcontainers/features/git-lfs:1": {
-      "version": "latest"
-    },
-    "ghcr.io/devcontainers/features/github-cli:1": {
-      "installDirectlyFromGitHubRelease": true,
-      "version": "latest"
-    },
-    "ghcr.io/devcontainers/features/node:1": {
-      "nodeGypDependencies": false,
-      "version": "24"
-    },
-    "ghcr.io/devcontainers-extra/features/terraform-asdf:2": {
-      "version": "1.5.2"
-    },
-    "ghcr.io/dhoeric/features/terraformer:1": {}
-  }
+	// Use devcontainer features
+	//   The base image already provides zsh with oh-my-zsh, git and node (LTS), so the common-utils, git and
+	//   node features are not needed
+	"features": {
+		"ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {},
+		"ghcr.io/devcontainers/features/sshd:1": {},
+		"ghcr.io/devcontainers/features/git-lfs:1": {
+			"version": "latest"
+		},
+		"ghcr.io/devcontainers/features/github-cli:1": {
+			"installDirectlyFromGitHubRelease": true,
+			"version": "latest"
+		},
+		"ghcr.io/devcontainers-extra/features/terraform-asdf:2": {
+			"version": "1.5.2"
+		},
+		"ghcr.io/dhoeric/features/terraformer:1": {}
+	}
 }

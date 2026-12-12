@@ -1,29 +1,30 @@
 #!/bin/zsh
 
-# Sync the project into a new environment, asserting the lockfile is up to date
-uv sync  --locked
+# Sync the project into the system environment, asserting the lockfile is up to date
+uv sync --locked
 
 # Auto set up remote when pushing new branches
-git config --global --add push.autoSetupRemote 1
+git config --global push.autoSetupRemote true
 
-# Allow precommit to install properly
-git config --global --add safe.directory /workspace
+# Allow git (and so pre-commit) to work in the mounted repository
+git config --global --replace-all safe.directory /workspace
 
 # Install precommit hooks
 pre-commit install && pre-commit install -t commit-msg
 
-# Set zsh history location
-#     This is done in postAttach so it's not overridden by the oh-my-zsh devcontainer feature
-export HISTFILE="/command-history/.zsh_history"
+# Add aliases to zshrc file (once only, because this script runs on every attach)
+if ! grep -q '# django-gcp aliases' ~/.zshrc; then
+    cat >> ~/.zshrc <<'ALIASES'
 
-# Add aliases to zshrc file
-echo '# Aliases to avoid typing "python manage.py" repeatedly' >> ~/.zshrc
-echo 'alias dj="python manage.py"' >> ~/.zshrc
-echo 'alias djmm="python manage.py makemigrations"' >> ~/.zshrc
-echo 'alias djm="python manage.py migrate"' >> ~/.zshrc
-echo 'alias djr="python manage.py runserver"' >> ~/.zshrc
-echo 'alias djreset="python manage.py reset_db -c"' >> ~/.zshrc
-echo 'alias djsh="python manage.py shell_plus"' >> ~/.zshrc
-echo 'alias djsm="python manage.py showmigrations"' >> ~/.zshrc
-echo 'alias djt="pytest backend/test"' >> ~/.zshrc
-echo 'alias dju="python manage.py show_urls"' >> ~/.zshrc
+# django-gcp aliases to avoid typing "python manage.py" repeatedly
+alias dj="python manage.py"
+alias djmm="python manage.py makemigrations"
+alias djm="python manage.py migrate"
+alias djr="python manage.py runserver"
+alias djreset="python manage.py reset_db -c"
+alias djsh="python manage.py shell_plus"
+alias djsm="python manage.py showmigrations"
+alias djt="pytest"
+alias dju="python manage.py show_urls"
+ALIASES
+fi
