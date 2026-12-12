@@ -50,6 +50,7 @@ The Django workflow class:
 ```python
 from django_gcp.workflows import Workflow
 
+
 class RunManagementCommandWorkflow(Workflow):
     workflow_name = "run-management-command"
     location = "europe-west1"

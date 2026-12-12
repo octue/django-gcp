@@ -45,10 +45,10 @@ repos:
         require_serial: true
 
       - id: ruff-format
-        name: Ruff format
+        name: Ruff format (python files, and python code blocks in markdown)
         entry: ruff format --force-exclude
         language: system
-        types_or: [python, pyi]
+        types_or: [python, pyi, markdown]
         require_serial: true
 
       - id: uv-lock

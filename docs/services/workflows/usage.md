@@ -8,9 +8,10 @@ attributes, `workflow_name` and `location`:
 ```python
 from django_gcp.workflows import Workflow
 
+
 class ProcessOrderWorkflow(Workflow):
     workflow_name = "process-order"  # Name of workflow deployed in GCP
-    location = "europe-west1"        # Region where workflow is deployed
+    location = "europe-west1"  # Region where workflow is deployed
 ```
 
 The workflow definition itself (the YAML or JSON that defines the steps) should be managed
@@ -146,6 +147,7 @@ Here is a complete example showing workflow invocation and status tracking:
 # workflows.py
 from django_gcp.workflows import Workflow
 
+
 class DataPipelineWorkflow(Workflow):
     workflow_name = "data-pipeline"
     location = "us-central1"
@@ -156,6 +158,7 @@ class DataPipelineWorkflow(Workflow):
 from django.http import JsonResponse
 from .workflows import DataPipelineWorkflow
 from .models import DataJob
+
 
 def trigger_data_pipeline(request):
     # Parse request data
@@ -177,11 +180,13 @@ def trigger_data_pipeline(request):
             started_at=execution.start_time,
         )
 
-        return JsonResponse({
-            "job_id": job.id,
-            "execution_id": execution.id,
-            "console_url": DataPipelineWorkflow().get_console_url(execution.id),
-        })
+        return JsonResponse(
+            {
+                "job_id": job.id,
+                "execution_id": execution.id,
+                "console_url": DataPipelineWorkflow().get_console_url(execution.id),
+            }
+        )
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
@@ -193,6 +198,7 @@ from django_gcp.tasks import PeriodicTask
 from .workflows import DataPipelineWorkflow
 from .models import DataJob
 
+
 class CheckWorkflowStatusTask(PeriodicTask):
     run_every = "*/5 * * * *"  # Every 5 minutes
 
@@ -202,9 +208,7 @@ class CheckWorkflowStatusTask(PeriodicTask):
 
         for job in active_jobs:
             # Check status
-            status = DataPipelineWorkflow().get_execution_status(
-                job.workflow_execution_id
-            )
+            status = DataPipelineWorkflow().get_execution_status(job.workflow_execution_id)
 
             # Update job record
             job.status = status.state
@@ -228,9 +232,11 @@ from django_gcp.workflows import (
     WorkflowConfigurationError,
 )
 
+
 class MyWorkflow(Workflow):
     workflow_name = "my-workflow"
     location = "us-central1"
+
 
 try:
     execution = MyWorkflow().invoke(data="test")
