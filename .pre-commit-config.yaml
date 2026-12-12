@@ -19,9 +19,9 @@ repos:
     hooks:
       - id: check-json5
 
-  # These hooks use the biome and ruff binaries on the PATH, so that pre-commit and the editor use exactly
-  # the same versions. Biome is installed in the windpioneers/gdal-python dev image (CI installs the same
-  # version); ruff is installed by `uv sync` at the version locked by the project.
+  # These hooks use the biome, ruff and uv binaries on the PATH, so that pre-commit and the editor use exactly
+  # the same versions. Biome and uv are installed in the windpioneers/gdal-python dev image (CI installs
+  # them separately); ruff is installed by `uv sync` at the version locked by the project.
   - repo: local
     hooks:
       - id: biome-check
@@ -51,6 +51,13 @@ repos:
         types_or: [python, pyi]
         require_serial: true
 
+      - id: uv-lock
+        name: uv lock (assert the lockfile is up to date)
+        entry: uv lock
+        language: system
+        files: ^(uv\.lock|pyproject\.toml|uv\.toml)$
+        pass_filenames: false
+
   - repo: https://github.com/windpioneers/pre-commit-hooks
     rev: 0.0.5
     hooks:
@@ -58,11 +65,6 @@ repos:
         args:
           - "^main$"
           - "^([a-z][a-z0-9#]*)(-[a-z0-9#]+)*$"
-
-  - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.12
-    hooks:
-      - id: uv-lock
 
   - repo: https://github.com/antonbabenko/pre-commit-terraform
     rev: "v1.103.0"
