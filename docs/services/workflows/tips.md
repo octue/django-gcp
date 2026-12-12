@@ -21,8 +21,8 @@ main:
   steps:
     - init:
         assign:
-          - project_id: 'my-project'
-          - job_location: 'europe-west1'
+          - project_id: "my-project"
+          - job_location: "europe-west1"
           - job_name: ${"namespaces/" + project_id + "/jobs/django-job"}
 
     - run_django_command:
@@ -35,8 +35,8 @@ main:
               containerOverrides:
                 args:
                   # You may not need "python" if it's already defined as your container command
-                  - 'python'
-                  - 'manage.py'
+                  - "python"
+                  - "manage.py"
                   - ${args.command}
                   - ${args.command_args}
         result: job_execution
