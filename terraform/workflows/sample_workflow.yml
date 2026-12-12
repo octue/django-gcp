@@ -27,7 +27,7 @@ main:
     - fail_step:
         call: sys.log
         args:
-          text: 'Workflow intentionally failing as requested'
+          text: "Workflow intentionally failing as requested"
           severity: ERROR
         next: raise_error
 
@@ -43,7 +43,7 @@ main:
 
     - finish:
         return:
-          status: 'success'
+          status: "success"
           duration: ${duration}
           should_fail: ${should_fail}
           start_time: ${start_time}
