@@ -3,6 +3,8 @@
 # pylint: disable=protected-access
 # pylint: disable=too-many-public-methods
 # pylint: disable=no-member
+from collections import Counter
+from html.parser import HTMLParser
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -86,6 +88,53 @@ def get_destination_path_for_test(
     return f"{category}{original_name}", allow_overwrite
 
 
+class _WidgetMarkup(HTMLParser):
+    """Parse a rendered page, recording what the widget script will find in it
+
+    The widget script (cloud_object_widget.js) initialises every `.gcp-wrapper` element as an
+    editable widget, reading `input[type=hidden]` and `.gcp-file-input` from inside it. This parser
+    therefore records, for each `.gcp-wrapper` element, whether it contains those two inputs.
+
+    :ivar collections.Counter class_counts: The number of elements carrying each class token
+    :ivar list wrappers: One dict per `.gcp-wrapper` element, with boolean `has_hidden_input` and `has_file_input`
+    """
+
+    def __init__(self, html):
+        super().__init__()
+        self.class_counts = Counter()
+        self.wrappers = []
+        self._open_wrappers = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        self.class_counts.update(set(classes))
+
+        # Track how deeply elements of the same tag are nested, to find where each open wrapper closes
+        for open_wrapper in self._open_wrappers:
+            if tag == open_wrapper["tag"]:
+                open_wrapper["depth"] += 1
+
+        if tag == "input":
+            for open_wrapper in self._open_wrappers:
+                wrapper = open_wrapper["wrapper"]
+                wrapper["has_hidden_input"] |= attrs.get("type") == "hidden"
+                wrapper["has_file_input"] |= "gcp-file-input" in classes
+
+        if "gcp-wrapper" in classes:
+            wrapper = {"has_hidden_input": False, "has_file_input": False}
+            self.wrappers.append(wrapper)
+            self._open_wrappers.append({"tag": tag, "depth": 1, "wrapper": wrapper})
+
+    def handle_endtag(self, tag):
+        for open_wrapper in self._open_wrappers:
+            if tag == open_wrapper["tag"]:
+                open_wrapper["depth"] -= 1
+        self._open_wrappers = [open_wrapper for open_wrapper in self._open_wrappers if open_wrapper["depth"] > 0]
+
+
 class TestBlobFieldAdmin(StorageOperationsMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -103,10 +152,32 @@ class TestBlobFieldAdmin(StorageOperationsMixin, TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_add_view_with_read_only_and_create_only_fields(self):
+        """On the add view, the create-only field is the only element the widget script initialises
+
+        The widget script initialises every `.gcp-wrapper` element as an editable widget, expecting
+        a hidden input and a `.gcp-file-input` inside it. A read-only widget carrying that class has
+        neither, so the script throws on load and the editable widget on the same page never
+        initialises (see https://github.com/octue/django-gcp/issues/76).
+        """
         response = self.client.get(get_admin_add_view_url(ExampleReadOnlyBlobFieldModel))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "gcp-wrapper gcp-readonly-wrapper")
-        self.assertContains(response, 'class="gcp-file-input"', count=1)
+        markup = _WidgetMarkup(response.content.decode())
+
+        # The read-only field renders as a read-only widget
+        self.assertEqual(markup.class_counts["gcp-readonly-wrapper"], 1)
+
+        # The create-only field renders as the only editable widget, and it is complete
+        self.assertEqual(markup.wrappers, [{"has_hidden_input": True, "has_file_input": True}])
+
+    def test_change_view_with_read_only_and_create_only_fields(self):
+        """On the change view, both fields are read-only so there is nothing for the widget script to initialise"""
+        obj = ExampleReadOnlyBlobFieldModel.objects.create(category="test-change-view")
+        response = self.client.get(get_admin_change_view_url(obj))
+        self.assertEqual(response.status_code, 200)
+        markup = _WidgetMarkup(response.content.decode())
+
+        self.assertEqual(markup.class_counts["gcp-readonly-wrapper"], 2)
+        self.assertEqual(markup.wrappers, [])
 
     def test_add_view_has_presigned_url(self):
         """The add view must have a presigned URL available in the context for uploading to a temporary path"""
