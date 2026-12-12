@@ -53,7 +53,8 @@ services:
       - db
 
   db:
-    image: kartoza/postgis:14
+    # Django 6.1 requires PostgreSQL 15+; keep this in step with the postgres service in .github/workflows/ci.yml
+    image: kartoza/postgis:18-3.7
     environment:
       - POSTGRES_DB=postgres_db
       - POSTGRES_USER=postgres_user
