@@ -141,6 +141,9 @@ necessary, though you may keep one as defence-in-depth.
     )
     ```
 
+    A trailing slash on the base URL is removed before the endpoint path is appended, so
+    `https://somewhere.else.com/` and `https://somewhere.else.com` generate the same URL.
+
 ## Generating and consuming Pub/Sub messages
 
 When hooked up to GCP Pub/Sub or Eventarc, the event payload is in the form of a Pub/Sub

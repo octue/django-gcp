@@ -149,7 +149,7 @@ class Task(metaclass=TaskMeta):
     def url(cls):
         domain = apps.get_app_config("django_gcp").task_manager.domain
         path = reverse(cls._url_name, args=(cls.name(),))
-        return f"{domain}{path}"
+        return f"{domain.rstrip('/')}{path}"
 
     def _body_to_kwargs(self, request_body):
         data = deserialize(request_body)

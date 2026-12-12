@@ -14,6 +14,7 @@ from django.urls import reverse
 
 from django_gcp.events.utils import make_pubsub_message
 from django_gcp.tasks.views import GoogleCloudTaskView
+from tests.server.example.tasks import MyOnDemandTask
 
 from ._utils import authenticated_oidc_caller, patch_auth
 from .test_events_utils import DEFAULT_SUBSCRIPTION
@@ -37,6 +38,21 @@ class ExampleAppViewTest(SimpleTestCase):
                 payload='{"a": 1}',
             )
             patched_push.assert_called_once_with(**expected_call)
+
+    def test_task_url_is_unaffected_by_trailing_slashes_on_domain(self):
+        """Trailing slashes on GCP_TASKS_DOMAIN must not produce a double slash in the task URL
+
+        The path returned by `reverse` always starts with a slash, so a domain configured as
+        "https://the-domain.com/" would otherwise yield "https://the-domain.com//example-django-gcp/...",
+        which is a different URL that does not route to the task endpoint.
+        """
+        for domain in ("https://the-domain.com", "https://the-domain.com/", "https://the-domain.com//"):
+            with self.subTest(domain=domain):
+                with self.settings(GCP_TASKS_DOMAIN=domain):
+                    self.assertEqual(
+                        MyOnDemandTask.url(),
+                        "https://the-domain.com/example-django-gcp/tasks/MyOnDemandTask",
+                    )
 
 
 @override_settings(GCP_TASKS_DISABLE_AUTH=True)
