@@ -38,7 +38,7 @@ Repository = "https://github.com/octue/django-gcp"
 [dependency-groups]
 dev = [
 "django-unfold>=0.90,<1",
-"ruff>=0.15,<0.16",
+"ruff>=0.17,<0.18",
 "coverage>=7.6,<8",
 "django-debug-toolbar>=7,<8",
 "django-extensions>=4.0,<5",
