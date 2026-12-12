@@ -319,6 +319,13 @@ True
 False
 ```
 
+Cloud Storage has no directories, so `exists` treats a name as an existing directory when at
+least one object lies beneath it: with an object named `reports/2024/summary.pdf` in the
+bucket, `default_storage.exists("reports/2024")` returns `True`. This matches the behaviour
+of Django's filesystem storage, and `collectstatic --clear` relies on it to remove files
+beneath directories. The check costs one additional request, which is made only when no
+object has the given name itself.
+
 The same applies to models. An object without a file has limited functionality:
 
 ```python
@@ -496,6 +503,8 @@ Default: `True`
 
 By default, files with the same name overwrite each other. Set this to `False` to have extra
 characters appended to new files with duplicate names.
+A name also counts as a duplicate when it matches an existing directory (see
+[FileField storage](#filefield-storage)).
 
 ### `max_memory_size`
 
