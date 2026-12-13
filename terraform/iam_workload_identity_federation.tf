@@ -33,6 +33,16 @@ data "google_iam_policy" "github_actions_workload_identity_pool_policy" {
       "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.github_actions_pool.workload_identity_pool_id}/attribute.repository/${var.github_repository}"
     ]
   }
+
+  # Allow the service account to sign blobs as itself through the IAM signBlob API. The credentials issued
+  # under Workload Identity Federation hold no private key, so django-gcp cannot sign URLs locally. This
+  # binding lives in this policy document because the policy below is authoritative for the service account.
+  binding {
+    role = "roles/iam.serviceAccountTokenCreator"
+    members = [
+      local.github_actions_service_account.member_signature
+    ]
+  }
 }
 
 

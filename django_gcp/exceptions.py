@@ -61,5 +61,9 @@ class IncompatibleSettingsError(ValueError):
     """Raised when settings values are mutually exclusive"""
 
 
+class SigningError(Exception):
+    """Raised when a URL to a blob in Cloud Storage cannot be signed"""
+
+
 class IncompleteClearWarning(UserWarning):
     """Issued when ``collectstatic --clear`` leaves files in a store because they lie beneath directories"""

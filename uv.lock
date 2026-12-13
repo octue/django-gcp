@@ -512,7 +512,7 @@ wheels = [
 
 [[package]]
 name = "django-gcp"
-version = "0.29.3"
+version = "0.30.0"
 source = { editable = "." }
 dependencies = [
     { name = "django" },
@@ -524,6 +524,7 @@ dependencies = [
     { name = "google-cloud-tasks" },
     { name = "google-cloud-workflows" },
     { name = "python-dateutil" },
+    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -563,6 +564,7 @@ requires-dist = [
     { name = "google-cloud-tasks", specifier = ">=2,<3" },
     { name = "google-cloud-workflows", specifier = ">=1,<2" },
     { name = "python-dateutil", specifier = ">=2,<5" },
+    { name = "requests", specifier = ">=2.33,<3" },
 ]
 
 [package.metadata.requires-dev]

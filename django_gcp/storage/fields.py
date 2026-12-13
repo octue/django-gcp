@@ -170,9 +170,13 @@ class BlobField(models.JSONField):
     def formfield(self, **kwargs):
         widget = kwargs.pop("widget", None)
         if widget is None or issubclass(widget, AdminTextareaWidget):
+            # The widget is given the method which signs the upload URL, not a signed URL. Django builds the
+            # fields of a ModelForm when the form class is defined, which is at import: signing here would
+            # make a request (in keyless mode) in every process at start, and the URL would expire while
+            # the form class lives on. The widget calls the method when it is rendered.
             widget = CloudObjectWidget(
                 accept_mimetype=self.accept_mimetype,
-                signed_ingress_url=self._get_signed_ingress_url(),
+                get_signed_ingress_url=self._get_signed_ingress_url,
                 max_size_bytes=self.max_size_bytes,
                 ingress_path=self._get_temporary_path(),
             )

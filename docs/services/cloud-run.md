@@ -8,7 +8,8 @@ for:
 
 - determining whether your app is running on Cloud Run or somewhere else,
 - fetching values like the `project_id`, which are required for structured logging, and
-- generating tokens that can be used to sign blobs without a private key.
+- generating tokens that can be used to sign blobs without a private key (which
+  [storage does by default](storage.md#signing-urls)).
 
 To avoid writing requests to the internal server yet again, `django_gcp` provides the wrapper
 class `django_gcp.metadata.CloudRunMetadata`, exposing the results as properties:

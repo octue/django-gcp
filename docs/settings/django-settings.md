@@ -26,8 +26,10 @@ These settings span the library; each row links to the full description.
 
 Most storage configuration is per-store, passed via the `OPTIONS` dict for each alias in
 Django's `STORAGES` setting; those options are described in
-[Storage settings options](../services/storage.md#storage-settings-options). The following
-module-level settings also apply.
+[Storage settings options](../services/storage.md#storage-settings-options). Among them,
+[`dangerous_sign_with_private_key`](../services/storage.md#dangerous_sign_with_private_key)
+(`boolean`, default `False`) selects how the store [signs URLs](../services/storage.md#signing-urls).
+The following module-level settings also apply.
 
 | Setting                                              | Type               | Default   | Details                                                                |
 | ---------------------------------------------------- | ------------------ | --------- | ---------------------------------------------------------------------- |

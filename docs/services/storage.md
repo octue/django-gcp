@@ -242,7 +242,8 @@ the blob's destination path. To work with the blob object itself rather than a l
 (for example to stream it, inspect its metadata, or generate signed URLs), use the other
 helpers in `django_gcp.storage.blob_utils`: `get_blob`, `get_blob_name`, `get_path`,
 `get_signed_url`, `get_signed_download_url` and `get_console_url`. All of these are also
-available as methods on models via `django_gcp.storage.blob_utils.BlobFieldMixin`.
+available as methods on models via `django_gcp.storage.blob_utils.BlobFieldMixin`. To sign
+URLs for many instances, see [Signing many URLs](#signing-many-urls).
 
 !!! warning
 
@@ -257,6 +258,9 @@ in the database and moves it out of the ingress location on save. Some clients c
 it: for example, a separate service that uploads files which no model in your project
 registers. For these cases, write a view in your own project that returns a signed upload
 URL, using the same `get_signed_upload_url` operation that `BlobField` uses.
+
+The URL is signed in the store's [signing mode](#signing-urls), so under the default mode the
+view makes one request to the IAM `signBlob` API for each URL it returns.
 
 This library deliberately provides no such endpoint. The decision of who may upload, to
 which location and within what limits belongs to your project, which already has an
@@ -433,6 +437,193 @@ are ignored for stores that return public (unsigned) URLs (see the `default_acl`
 For models using a `BlobField`, the helper functions in `django_gcp.storage.blob_utils`
 (for example `get_signed_download_url`) provide the same capability from a model instance.
 
+How a URL is signed, and what each signature costs, is described in
+[Signing URLs](#signing-urls).
+
+## Signing URLs
+
+A signed URL grants temporary access to a private object. `django-gcp` signs a URL whenever a
+store returns one for a private object: from `url()` on a storage, from
+`get_signed_url` and `get_signed_download_url` on a `BlobField`, and from
+`get_signed_upload_url` (which the `BlobField` widget uses for direct uploads). Stores that
+return public URLs (see [`default_acl`](#default_acl) and
+[`querystring_auth`](#querystring_auth)) never sign.
+
+A URL is signed at the moment it is requested, never when the server starts: the upload URL
+of a `BlobField` widget, for example, is signed each time the widget is rendered. A store that
+cannot sign therefore raises its error when the first URL is requested, not at start-up.
+
+Each store signs in exactly one of two modes, selected by the
+[`dangerous_sign_with_private_key`](#dangerous_sign_with_private_key) option. A store never
+falls back from one mode to the other: if the selected mode cannot sign, a
+`django_gcp.exceptions.SigningError` is raised.
+
+### Keyless signing (default)
+
+By default, every signature is made by the
+[IAM `signBlob` API](https://cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/signBlob),
+using the access token of the credentials the server is
+[authenticated](../authentication/server.md) with. No private key is needed, so this mode
+works with Application Default Credentials on Cloud Run, GKE and Compute Engine, with Workload
+Identity Federation (for example in GitHub Actions), and with service account impersonation
+on a developer's machine. If the credentials do hold a private key, the key is not used.
+
+Keyless signing has two requirements:
+
+- The credentials must identify a service account. Credentials for a human user (from
+  `gcloud auth application-default login` without impersonation) cannot sign.
+- The service account must be allowed to sign as itself: grant it the
+  `roles/iam.serviceAccountTokenCreator` role **on itself**, and enable the IAM Service
+  Account Credentials API (`iamcredentials.googleapis.com`) in the project. In terraform:
+
+```terraform
+resource "google_service_account_iam_member" "server_sign_blob" {
+  service_account_id = google_service_account.server.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.server.email}"
+}
+```
+
+Each signature is one HTTPS request to Google, so keyless signing is much slower than signing
+with a private key (see [Signing performance](#signing-performance)). `django-gcp` reuses one
+access token and one persistent connection per store to keep that request as short as possible.
+The API is also subject to a
+[quota](https://cloud.google.com/iam/quotas) (60,000 signatures per project per minute by
+default).
+
+!!! warning
+
+    Under keyless signing, a page that reads `.url` for every row of a queryset makes one
+    request to Google per row, one after another. Sign the rows concurrently instead, as
+    described in [Signing many URLs](#signing-many-urls).
+
+!!! warning
+
+    A static files store whose bucket is publicly readable must not sign its URLs, or every
+    `{% static %}` tag costs a request. Set [`querystring_auth`](#querystring_auth) to `False`
+    (or [`default_acl`](#default_acl) to `publicRead`) on that store.
+
+### Signing many URLs
+
+Under keyless signing, signing one URL after another costs about 10 ms per URL. Signing
+several URLs concurrently reduces that to about 2 ms per URL, because the requests to Google
+are in flight together. `django-gcp` does not provide a helper for this, because the right way
+to iterate depends on the view: sign from a pool of threads, one bounded batch of rows at a
+time. A store is safe to sign from several threads at once, and keeps up to 16 connections to
+the signing API open, so a pool of more than 16 threads gains nothing.
+
+The function that runs in the pool must not query the database, because each thread would
+open its own database connection, which Django does not close. Load the rows in the calling
+thread and give the pool only the signing.
+
+For a paginated view, the batch is the page:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+import datetime
+
+from django.core.paginator import Paginator
+from django.http import JsonResponse
+
+from django_gcp.storage import get_blob
+from django_gcp.storage.signing import generate_signed_url
+
+
+def sign(document):
+    # No request is made to Cloud Storage: the blob is not reloaded, and its existence is not checked
+    blob = get_blob(document, "blob", reload=False)
+    if blob is not None:
+        return generate_signed_url(blob, expiration=datetime.timedelta(minutes=10), version="v4")
+
+
+def list_documents(request):
+    queryset = Document.objects.filter(owner=request.user).order_by("pk")
+    documents = list(Paginator(queryset, 50).get_page(request.GET.get("page")))
+
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        urls = executor.map(sign, documents)
+
+    return JsonResponse({"documents": [{"id": document.pk, "url": url} for document, url in zip(documents, urls)]})
+```
+
+`generate_signed_url` signs a URL to a blob in the signing mode of the blob's store, and
+forwards its keyword arguments to `Blob.generate_signed_url`. For a `FileField`, sign with
+`document.file.url` (or [`url()`](#controlling-generated-urls) on the storage) in place of the
+`sign` function above.
+
+To work through a queryset that is too large to hold in memory, read it with `iterator()` and
+sign one batch at a time, so that neither the rows nor the URLs are all held at once:
+
+```python
+from itertools import batched
+
+
+def iterate_with_signed_urls(queryset, batch_size=100):
+    """Yield each document of the queryset with a signed URL to its blob"""
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        for documents in batched(queryset.iterator(chunk_size=batch_size), batch_size):
+            yield from zip(documents, executor.map(sign, documents))
+```
+
+`executor.map` submits every item that it is given at once, which is why it is given one batch
+and never the queryset itself.
+
+In a template, attach each URL to its instance in the view (for example
+`document.signed_url = url`) and render that attribute in place of `document.file.url`.
+
+Under [private key signing](#private-key-signing) a pool of threads is unnecessary, because
+signing with a key makes no request.
+
+### Private key signing
+
+Setting [`dangerous_sign_with_private_key`](#dangerous_sign_with_private_key) to `True` makes
+the store sign with the private key of its credentials, on the server and without any request.
+The credentials must then be a service account key (for example a JSON key file named by
+`GOOGLE_APPLICATION_CREDENTIALS`); any other credentials raise a `SigningError`.
+
+```python
+STORAGES = {
+    "default": {
+        "BACKEND": "django_gcp.storage.GoogleCloudMediaStorage",
+        "OPTIONS": {
+            "bucket_name": "app-assets-environment-media",
+            "dangerous_sign_with_private_key": True,
+        },
+    },
+}
+```
+
+!!! danger
+
+    Google advises against service account keys. Its
+    [best practices for managing service account keys](https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)
+    state that keys are a security risk if they are not managed correctly, and that a more
+    secure alternative should be chosen whenever possible. A key is a long-lived credential:
+    anyone who obtains the file can act as the service account until the key is revoked.
+
+    Use this mode only where the cost of keyless signing is unacceptable (for example a view
+    that must sign thousands of URLs for each request), and then store the key in a secret
+    manager, restrict the service account to the buckets it serves, and rotate the key.
+
+### Signing performance
+
+The following figures were measured on a Cloud Run job in `europe-west1` (1 vCPU,
+`google-cloud-storage` 3.18), signing 200 V4 URLs with each method:
+
+| Method                                                             | Time per URL (median)  | 50 URLs | 500 URLs |
+| ------------------------------------------------------------------ | ---------------------- | ------- | -------- |
+| Private key                                                        | 0.8 ms                 | 0.04 s  | 0.4 s    |
+| Keyless, one URL at a time (`url()`, `get_signed_url`)             | 10 ms to 11 ms         | 0.55 s  | 5.5 s    |
+| Keyless, 16 URLs at a time from a pool of threads                  | about 2 ms (effective) | 0.1 s   | 1 s      |
+| Keyless, Google's library unaided (a new connection per signature) | 26 ms to 28 ms         | 1.6 s   | 16 s     |
+
+The last row is shown for comparison only: it is the cost of passing an access token to
+`Blob.generate_signed_url` directly, which `django-gcp` avoids by keeping a connection open.
+
+Neither Cloud Run nor Google's client libraries currently provide a way to sign without a key
+and without a request for each URL. The design is to be revisited if that changes
+([issue 128](https://github.com/octue/django-gcp/issues/128)).
+
 ## Storage settings options
 
 Each store can be set up with different options, passed via the `OPTIONS` dict for that alias
@@ -476,6 +667,20 @@ An explicit credentials object for this store, overriding the root-level
 [`GCP_CREDENTIALS`](../getting-started.md#gcp_credentials) setting. Usually left unset in favour of
 environment-based authentication (see
 [Authenticating the server](../authentication/server.md)).
+
+### `dangerous_sign_with_private_key`
+
+Type: `boolean`
+
+Default: `False`
+
+Selects how this store signs URLs. When `False`, every URL is signed through the IAM
+`signBlob` API, which needs no private key and costs one request for each URL. When `True`,
+every URL is signed with the private key held by the store's credentials, which costs no
+request but requires a service account key. The store uses only the selected mode; it raises
+a `SigningError` instead of falling back to the other. The option is read each time a URL is
+signed. See [Signing URLs](#signing-urls) for the requirements, the costs
+and the risks of each mode.
 
 ### `gzip`
 
@@ -528,7 +733,7 @@ Type: `boolean`
 
 Default: `True`
 
-If set to `False`, forces URLs not to be signed. This setting is useful if your bucket is
+If set to `False`, forces URLs not to be signed (see [Signing URLs](#signing-urls)). This setting is useful if your bucket is
 configured with uniform access control and public read: in that case, set
 `querystring_auth = False` and `default_acl = None`.
 
@@ -607,8 +812,8 @@ Type: `datetime.timedelta`, `datetime.datetime`, or `integer` (seconds since epo
 Default: `timedelta(seconds=86400)`
 
 The time a generated URL is valid before expiration; the default is one day. Public files
-return a URL that does not expire. Files are signed by the credentials provided during
-[authentication](../authentication/index.md).
+return a URL that does not expire. URLs are signed as described in
+[Signing URLs](#signing-urls).
 
 The value is handled by the underlying
 [Google library](https://googlecloudplatform.github.io/google-cloud-python/latest/storage/blobs.html#google.cloud.storage.blob.Blob.generate_signed_url),

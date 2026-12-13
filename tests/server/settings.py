@@ -159,20 +159,38 @@ LOGGING = {
 # size, which is unwise if your users are not both trusted and competent
 GCP_STORAGE_BLOBFIELD_MAX_SIZE_BYTES = 0  # 32 * 1024 * 1024
 
+# SIGNING MODE FOR THE TEST SUITE
+# Stores sign URLs through the IAM Credentials API by default (keyless mode), which requires the
+# service account to hold roles/iam.serviceAccountTokenCreator on itself. A developer whose
+# credentials are a service account key file can instead run the tests in private key mode by
+# setting the environment variable DJANGO_GCP_TEST_SIGN_WITH_PRIVATE_KEY to 1.
+SIGN_WITH_PRIVATE_KEY = os.environ.get("DJANGO_GCP_TEST_SIGN_WITH_PRIVATE_KEY", "").lower() in ("1", "true", "yes")
+
 # STORAGES — one alias per store (Django 5.1+ replaces DEFAULT_FILE_STORAGE,
 # STATICFILES_STORAGE, GCP_STORAGE_MEDIA, GCP_STORAGE_STATIC, GCP_STORAGE_EXTRA_STORES).
 STORAGES = {
     "default": {
         "BACKEND": "django_gcp.storage.GoogleCloudMediaStorage",
-        "OPTIONS": {"bucket_name": "example-media-assets"},
+        "OPTIONS": {
+            "bucket_name": "example-media-assets",
+            "dangerous_sign_with_private_key": SIGN_WITH_PRIVATE_KEY,
+        },
     },
     "staticfiles": {
         "BACKEND": "django_gcp.storage.GoogleCloudStaticStorage",
-        "OPTIONS": {"bucket_name": "example-static-assets"},
+        "OPTIONS": {
+            "bucket_name": "example-static-assets",
+            # The static bucket is publicly readable (see terraform/storage.tf), so its URLs need no signature.
+            # Signing them would cost a request to the IAM Credentials API for every {% static %} tag.
+            "querystring_auth": False,
+        },
     },
     "extra-versioned": {
         "BACKEND": "django_gcp.storage.GoogleCloudStorage",
-        "OPTIONS": {"bucket_name": "example-extra-versioned-assets"},
+        "OPTIONS": {
+            "bucket_name": "example-extra-versioned-assets",
+            "dangerous_sign_with_private_key": SIGN_WITH_PRIVATE_KEY,
+        },
     },
 }
 

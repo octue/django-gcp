@@ -20,6 +20,13 @@ from google.cloud.exceptions import NotFound
 from google.cloud.storage.blob import Blob
 
 from django_gcp.storage import gcloud
+from tests._utils import (
+    SERVICE_ACCOUNT_EMAIL,
+    make_service_account_credentials,
+    signed_url_account,
+    signed_url_query,
+    verify_v4_signed_url,
+)
 
 UTC = ZoneInfo("UTC")
 
@@ -369,80 +376,6 @@ class GCloudStorageTests(GCloudTestCase):
             self.assertEqual(self.storage.url(self.filename), url)
             self.storage._bucket.blob.assert_called_with(self.filename)
 
-    def test_url_not_public_file(self):
-        secret_filename = "secret_file.txt"
-        self.storage._bucket = mock.MagicMock()
-        blob = mock.MagicMock()
-        generate_signed_url = mock.MagicMock(return_value="http://signed_url")
-        blob.public_url = "http://this_is_public_url"
-        blob.generate_signed_url = generate_signed_url
-        self.storage._bucket.blob.return_value = blob
-
-        url = self.storage.url(secret_filename)
-        self.storage._bucket.blob.assert_called_with(secret_filename)
-        self.assertEqual(url, "http://signed_url")
-        blob.generate_signed_url.assert_called_with(expiration=timedelta(seconds=86400), version="v4")
-
-    def test_url_not_public_file_with_custom_expires(self):
-        expiration = timedelta(seconds=3600)
-        with override_settings(
-            STORAGES=storages_with_default({"bucket_name": self.bucket_name, "expiration": expiration})
-        ):
-            secret_filename = "secret_file.txt"
-            self.storage._bucket = mock.MagicMock()
-            blob = mock.MagicMock()
-            generate_signed_url = mock.MagicMock(return_value="http://signed_url")
-            blob.generate_signed_url = generate_signed_url
-            self.storage._bucket.blob.return_value = blob
-            url = self.storage.url(secret_filename)
-            self.storage._bucket.blob.assert_called_with(secret_filename)
-            self.assertEqual(url, "http://signed_url")
-            blob.generate_signed_url.assert_called_with(expiration=expiration, version="v4")
-
-    def test_url_signed_with_extra_kwargs(self):
-        """Keyword arguments to url() pass through to generate_signed_url
-
-        Enables e.g. direct-download links via response_disposition
-        (https://github.com/octue/django-gcp/issues/73).
-        """
-        secret_filename = "secret_file.txt"
-        self.storage._bucket = mock.MagicMock()
-        blob = mock.MagicMock()
-        blob.generate_signed_url = mock.MagicMock(return_value="http://signed_url")
-        self.storage._bucket.blob.return_value = blob
-
-        url = self.storage.url(secret_filename, response_disposition="attachment")
-        self.assertEqual(url, "http://signed_url")
-        blob.generate_signed_url.assert_called_with(
-            expiration=timedelta(seconds=86400),
-            version="v4",
-            response_disposition="attachment",
-        )
-
-    def test_url_signed_with_extra_kwargs_custom_endpoint(self):
-        """Keyword arguments to url() pass through to generate_signed_url with a custom endpoint"""
-        with override_settings(
-            STORAGES=storages_with_default(
-                {
-                    "bucket_name": self.bucket_name,
-                    "custom_endpoint": "https://example.com",
-                }
-            )
-        ):
-            self.storage._bucket = mock.MagicMock()
-            blob = mock.MagicMock()
-            blob.generate_signed_url = mock.MagicMock(return_value="http://signed_url")
-            self.storage._bucket.blob.return_value = blob
-
-            url = self.storage.url(self.filename, response_disposition="attachment")
-            self.assertEqual(url, "http://signed_url")
-            blob.generate_signed_url.assert_called_with(
-                bucket_bound_hostname="https://example.com",
-                expiration=timedelta(seconds=86400),
-                version="v4",
-                response_disposition="attachment",
-            )
-
     def test_url_public_ignores_extra_kwargs(self):
         """Keyword arguments to url() are ignored for public (unsigned) URLs"""
         url = f"https://example.com/mah-bukkit/{self.filename}"
@@ -459,17 +392,6 @@ class GCloudStorageTests(GCloudTestCase):
             self.assertEqual(self.storage.url(self.filename, response_disposition="attachment"), url)
             blob.generate_signed_url.assert_not_called()
 
-    def test_url_signed_with_expiration_override(self):
-        """An expiration keyword argument to url() overrides the store's expiration setting"""
-        expiration = timedelta(seconds=60)
-        self.storage._bucket = mock.MagicMock()
-        blob = mock.MagicMock()
-        blob.generate_signed_url = mock.MagicMock(return_value="http://signed_url")
-        self.storage._bucket.blob.return_value = blob
-
-        self.assertEqual(self.storage.url(self.filename, expiration=expiration), "http://signed_url")
-        blob.generate_signed_url.assert_called_with(expiration=expiration, version="v4")
-
     def test_custom_endpoint(self):
         with override_settings(
             STORAGES=storages_with_default(
@@ -482,30 +404,6 @@ class GCloudStorageTests(GCloudTestCase):
         ):
             url = f"{self.storage.settings.custom_endpoint}/{self.filename}"
             self.assertEqual(self.storage.url(self.filename), url)
-
-        with override_settings(
-            STORAGES=storages_with_default(
-                {
-                    "bucket_name": self.bucket_name,
-                    "custom_endpoint": "https://example.com",
-                    "default_acl": "projectPrivate",
-                }
-            )
-        ):
-            bucket_name = "hyacinth"
-            self.storage._bucket = mock.MagicMock()
-            blob = mock.MagicMock()
-            generate_signed_url = mock.MagicMock()
-            blob.bucket = mock.MagicMock()
-            type(blob.bucket).name = mock.PropertyMock(return_value=bucket_name)
-            blob.generate_signed_url = generate_signed_url
-            self.storage._bucket.blob.return_value = blob
-            self.storage.url(self.filename)
-            blob.generate_signed_url.assert_called_with(
-                bucket_bound_hostname=self.storage.settings.custom_endpoint,
-                expiration=timedelta(seconds=86400),
-                version="v4",
-            )
 
     def test_get_available_name(self):
         with override_settings(
@@ -662,6 +560,112 @@ class GCloudStorageTests(GCloudTestCase):
                 )
             ):
                 self.storage.settings.check()
+
+
+class GCloudStorageSignedUrlTests(TestCase):
+    """The defaults and keyword arguments which shape the signed URLs returned by ``url()``
+
+    These tests state what reaches the Google signing call (expiration, version, bucket-bound
+    hostname and pass-through keyword arguments) by examining the URL that the real signing
+    code produces, instead of asserting the exact call made on a mocked blob. The store uses a
+    real client around service account credentials whose key is generated for the tests, and
+    runs in private key mode so that signing is local and needs no network. The signing modes
+    themselves are tested in test_storage_signing.py.
+    """
+
+    def setUp(self):
+        self.bucket_name = "test-media"
+        self.filename = "test_file.txt"
+        credentials, self.public_key = make_service_account_credentials()
+        self.storage = gcloud.GoogleCloudStorage(
+            store_key="default",
+            bucket_name=self.bucket_name,
+            project_id="example-project",
+            credentials=credentials,
+            dangerous_sign_with_private_key=True,
+        )
+
+    def test_url_not_public_file(self):
+        """A private file gets a V4 signed URL to the object, valid for the default 24 hours"""
+        url = self.storage.url("secret_file.txt")
+
+        self.assertTrue(url.startswith(f"https://storage.googleapis.com/{self.bucket_name}/secret_file.txt?"))
+        query = signed_url_query(url)
+        self.assertEqual(query["X-Goog-Algorithm"], "GOOG4-RSA-SHA256")
+        self.assertEqual(query["X-Goog-Expires"], "86400")
+        self.assertEqual(signed_url_account(url), SERVICE_ACCOUNT_EMAIL)
+        verify_v4_signed_url(url, self.public_key)
+
+    def test_url_not_public_file_with_custom_expires(self):
+        """The store's expiration setting sets the lifetime of the signed URL"""
+        with override_settings(
+            STORAGES=storages_with_default({"bucket_name": self.bucket_name, "expiration": timedelta(seconds=3600)})
+        ):
+            url = self.storage.url("secret_file.txt")
+
+        self.assertEqual(signed_url_query(url)["X-Goog-Expires"], "3600")
+        verify_v4_signed_url(url, self.public_key)
+
+    def test_url_signed_with_extra_kwargs(self):
+        """Keyword arguments to url() pass through to generate_signed_url
+
+        Enables e.g. direct-download links via response_disposition
+        (https://github.com/octue/django-gcp/issues/73).
+        """
+        url = self.storage.url("secret_file.txt", response_disposition="attachment")
+
+        query = signed_url_query(url)
+        self.assertEqual(query["response-content-disposition"], "attachment")
+        self.assertEqual(query["X-Goog-Expires"], "86400")
+        verify_v4_signed_url(url, self.public_key)
+
+    def test_url_signed_with_custom_endpoint(self):
+        """A custom endpoint on a private store becomes the bucket-bound hostname of the signed URL"""
+        with override_settings(
+            STORAGES=storages_with_default(
+                {
+                    "bucket_name": self.bucket_name,
+                    "custom_endpoint": "https://example.com",
+                    "default_acl": "projectPrivate",
+                }
+            )
+        ):
+            url = self.storage.url(self.filename)
+
+        self.assertTrue(url.startswith(f"https://example.com/{self.filename}?"))
+        self.assertEqual(signed_url_query(url)["X-Goog-Expires"], "86400")
+        verify_v4_signed_url(url, self.public_key)
+
+    def test_url_signed_with_extra_kwargs_custom_endpoint(self):
+        """Keyword arguments to url() pass through to generate_signed_url with a custom endpoint"""
+        with override_settings(
+            STORAGES=storages_with_default({"bucket_name": self.bucket_name, "custom_endpoint": "https://example.com"})
+        ):
+            url = self.storage.url(self.filename, response_disposition="attachment")
+
+        self.assertTrue(url.startswith(f"https://example.com/{self.filename}?"))
+        self.assertEqual(signed_url_query(url)["response-content-disposition"], "attachment")
+        verify_v4_signed_url(url, self.public_key)
+
+    def test_url_signed_with_expiration_override(self):
+        """An expiration keyword argument to url() overrides the store's expiration setting"""
+        url = self.storage.url(self.filename, expiration=timedelta(seconds=60))
+
+        self.assertEqual(signed_url_query(url)["X-Goog-Expires"], "60")
+        verify_v4_signed_url(url, self.public_key)
+
+    def test_url_signed_with_version_and_hostname_overrides(self):
+        """The version and bucket-bound hostname are defaults, which keyword arguments to url() override"""
+        with override_settings(
+            STORAGES=storages_with_default({"bucket_name": self.bucket_name, "custom_endpoint": "https://example.com"})
+        ):
+            url = self.storage.url(self.filename, bucket_bound_hostname="https://other.example.com")
+        self.assertTrue(url.startswith(f"https://other.example.com/{self.filename}?"))
+
+        v2_url = self.storage.url(self.filename, version="v2")
+        v2_query = signed_url_query(v2_url)
+        self.assertNotIn("X-Goog-Algorithm", v2_query)
+        self.assertEqual(v2_query["GoogleAccessId"], SERVICE_ACCOUNT_EMAIL)
 
 
 class GCloudStorageClassTests(GCloudTestCase):

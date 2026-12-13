@@ -113,7 +113,9 @@ class TestBlobFieldMixin(StorageOperationsMixin, TestCase):
             url = obj.get_signed_download_url("blob", expiration=expiration)
 
         self.assertEqual(url, "http://signed")
-        signed.assert_called_once_with(
-            expiration=expiration,
-            response_disposition=f"attachment; filename={os.path.split(blob_name)[-1]}",
-        )
+        # In keyless mode the signer adds a ``credentials`` keyword argument, so the arguments
+        # are checked individually instead of as one exact call
+        signed.assert_called_once()
+        kwargs = signed.call_args.kwargs
+        self.assertEqual(kwargs["expiration"], expiration)
+        self.assertEqual(kwargs["response_disposition"], f"attachment; filename={os.path.split(blob_name)[-1]}")
