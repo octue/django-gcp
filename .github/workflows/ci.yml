@@ -148,29 +148,19 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v5
 
-      - name: Prepare Integration Test Credentials
-        # Workload Identity Federation works great for using the GCloud API, but the credentials required by
-        # the storages client in integration tests don't like it; they need a private key to sign blobs.
-        # So until the credentials APIs are sensibly applied across the google client libraries, we inject
-        # a private service account key (against recommended practice, but this is the only thing that works).
-        id: application-credentials
-        run: |
-          echo '${{ secrets.GOOGLE_APPLICATION_CREDENTIALS }}' > $(pwd)/gha-creds-github-actions.json
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gha-creds-github-actions.json" >> $GITHUB_ENV
-
-      # - name: Authenticate with GCP Workload Identity
-      #   id: auth
-      #   uses: google-github-actions/auth@v2
-      #   with:
-      #     # NOTE: If setting create_credentials_file=true when building docker images,
-      #     # a .dockerignore file must be present and include `gha-creds-*.json` to
-      #     # avoid baking these credentials into the container
-      #     create_credentials_file: true
-      #     workload_identity_provider: projects/134056372703/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
-      #     service_account: github-actions@octue-django-gcp.iam.gserviceaccount.com
-
-      # - name: Setup gcloud
-      #   uses: 'google-github-actions/setup-gcloud@v2'
+      - name: Authenticate with GCP Workload Identity
+        # Integration tests run under Workload Identity Federation, so no service account key is stored in
+        # this repository's secrets. The federated credentials hold no private key; django-gcp signs URLs
+        # through the IAM signBlob API, which requires the service account to hold the
+        # roles/iam.serviceAccountTokenCreator role on itself (see terraform/iam_workload_identity_federation.tf).
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          # NOTE: If building docker images in a job that creates a credentials file, a .dockerignore file
+          # must be present and include `gha-creds-*.json` to avoid baking these credentials into the image
+          create_credentials_file: true
+          workload_identity_provider: projects/134056372703/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
+          service_account: github-actions@octue-django-gcp.iam.gserviceaccount.com
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7

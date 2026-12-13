@@ -10,6 +10,8 @@ from google.cloud.storage.blob import Blob
 
 from django_gcp.exceptions import AttemptedOverwriteError, MissingBlobError
 
+from . import signing
+
 logger = logging.getLogger(__name__)
 
 UNLIMITED_MAX_SIZE = 0
@@ -197,6 +199,10 @@ def get_generations(bucket, blob_name):
 def get_signed_upload_url(bucket, blob_name, timedelta=None, max_size_bytes=UNLIMITED_MAX_SIZE, **kwargs):
     """Get a signed URL for uploading a blob to GCS
 
+    The URL is signed in the signing mode of the store which owns the bucket's client (see
+    ``django_gcp.storage.signing``). A bucket whose client was not created by a django-gcp
+    store is signed for in keyless mode.
+
     :param google.cloud.storage.Bucket bucket: The bucket to which the blob will be uploaded
     :param str blob_name: Name of the blob within the bucket
     :param Union[datetime.timedelta, None] timedelta: A datetime.timedelta object representing the
@@ -214,7 +220,7 @@ def get_signed_upload_url(bucket, blob_name, timedelta=None, max_size_bytes=UNLI
         headers["X-Goog-Content-Length-Range"] = content_length_range
         kwargs["headers"] = headers
 
-    return blob.generate_signed_url(expiration=timezone.now() + timedelta, method="PUT", **kwargs)
+    return signing.generate_signed_url(blob, expiration=timezone.now() + timedelta, method="PUT", **kwargs)
 
 
 @contextmanager

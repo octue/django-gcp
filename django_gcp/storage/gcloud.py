@@ -16,6 +16,7 @@ from google.cloud.storage.blob import _quote
 
 from django_gcp.exceptions import IncompleteClearWarning
 
+from . import signing
 from .compress import CompressedFileMixin, CompressStorageMixin
 from .settings import StorageSettings
 from .utils import clean_name, get_available_overwrite_name, safe_join, to_bytes
@@ -146,9 +147,15 @@ class GoogleCloudStorage(CompressStorageMixin, Storage):  # pylint: disable=abst
 
     @property
     def client(self):
-        """The google-storage client for this store"""
+        """The google-storage client for this store
+
+        The client carries the settings of the store, from which the signing mode (the
+        ``dangerous_sign_with_private_key`` option) is read each time a URL to one of its blobs is signed.
+        """
         if self._client is None:
             self._client = Client(project=self.settings.project_id, credentials=self.settings.credentials)
+        # Attached on every access, so that a client assigned to the store from outside carries them too
+        signing.attach_store_settings(self._client, self.settings)
         return self._client
 
     @property
@@ -157,7 +164,10 @@ class GoogleCloudStorage(CompressStorageMixin, Storage):  # pylint: disable=abst
         See bucket class information: https://cloud.google.com/python/docs/reference/storage/latest/google.cloud.storage.bucket.Bucket
         """
         if self._bucket is None:
-            self._bucket = self.client.bucket(self.settings.bucket_name)
+            client = self.client
+            # Attached here as well, so that the client of a subclass which overrides ``client`` carries them too
+            signing.attach_store_settings(client, self.settings)
+            self._bucket = client.bucket(self.settings.bucket_name)
         return self._bucket
 
     @property
@@ -319,6 +329,30 @@ class GoogleCloudStorage(CompressStorageMixin, Storage):  # pylint: disable=abst
         created = blob.time_created
         return created if getattr(settings, "USE_TZ") else timezone.make_naive(created)
 
+    def _get_unsigned_url(self, name):
+        """Return the URL of a blob which is served without a signature, or None if its URL must be signed
+
+        :param str name: The normalized name of the blob
+        """
+        blob_params = self.get_object_parameters(name)
+        is_public = blob_params.get("acl", self.settings.default_acl) == "publicRead"
+        if not is_public and self.settings.querystring_auth:
+            return None
+
+        if self.settings.custom_endpoint:
+            return "{storage_base_url}/{quoted_name}".format(
+                storage_base_url=self.settings.custom_endpoint,
+                quoted_name=_quote(name, safe=b"/~"),
+            )
+        return self.bucket.blob(name).public_url
+
+    def _get_signing_kwargs(self, kwargs):
+        """Return the keyword arguments for signing a URL, with the defaults of the store beneath those given"""
+        defaults = {"expiration": self.settings.expiration, "version": "v4"}
+        if self.settings.custom_endpoint:
+            defaults["bucket_bound_hostname"] = self.settings.custom_endpoint
+        return {**defaults, **kwargs}
+
     def url(self, name, **kwargs):
         """
         Return public url or a signed url for the Blob.
@@ -330,29 +364,20 @@ class GoogleCloudStorage(CompressStorageMixin, Storage):  # pylint: disable=abst
         pass those keywords explicitly to override them per-call. All keyword arguments
         are ignored for public (unsigned) URLs.
 
+        A signed URL is signed in the mode selected by the ``dangerous_sign_with_private_key``
+        option of the store: by default through the IAM Service Account Credentials API, which
+        costs one request per URL.
+
         This DOES NOT check for existance of Blob - that makes codes too slow
         for many use cases.
+
+        :raises django_gcp.exceptions.SigningError: If the URL must be signed and cannot be
         """
         name = self._normalize_name(clean_name(name))
-        blob = self.bucket.blob(name)
-        blob_params = self.get_object_parameters(name)
-        no_signed_url = (
-            blob_params.get("acl", self.settings.default_acl) == "publicRead" or not self.settings.querystring_auth
-        )
-
-        if not self.settings.custom_endpoint and no_signed_url:
-            return blob.public_url
-        elif no_signed_url:
-            return "{storage_base_url}/{quoted_name}".format(
-                storage_base_url=self.settings.custom_endpoint,
-                quoted_name=_quote(name, safe=b"/~"),
-            )
-        else:
-            kwargs.setdefault("expiration", self.settings.expiration)
-            kwargs.setdefault("version", "v4")
-            if self.settings.custom_endpoint:
-                kwargs.setdefault("bucket_bound_hostname", self.settings.custom_endpoint)
-            return blob.generate_signed_url(**kwargs)
+        unsigned_url = self._get_unsigned_url(name)
+        if unsigned_url is not None:
+            return unsigned_url
+        return signing.generate_signed_url(self.bucket.blob(name), **self._get_signing_kwargs(kwargs))
 
     def get_available_name(self, name, max_length=None):
         name = clean_name(name)

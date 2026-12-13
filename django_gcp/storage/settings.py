@@ -32,6 +32,7 @@ DEFAULT_GCP_STORAGE_SETTINGS = {
     "object_parameters": DEFAULT_OBJECT_PARAMETERS,
     "max_memory_size": 0,
     "blob_chunk_size": None,
+    "dangerous_sign_with_private_key": False,
 }
 
 

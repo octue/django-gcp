@@ -3,6 +3,8 @@ from datetime import timedelta
 from os.path import split, splitext
 from tempfile import NamedTemporaryFile
 
+from . import signing
+
 
 def get_path(instance, field_name):
     """Get the path of the blob in the object store"""
@@ -106,14 +108,19 @@ def blob_to_temporary_file(instance, field_name):
 
 def get_signed_url(instance, field_name, expiration=None, **kwargs):
     """Get a signed URL to the blob for the given model field name
+
+    The URL is signed in the signing mode of the field's store (see ``django_gcp.storage.signing``).
+
+    :param django.db.Model instance: An instance of a django Model which has a BlobField
     :param str field_name: Name of the model field (which should be a BlobField)
     :param Union[datetime.datetime|datetime.timedelta|None] expiration: Expiration date or duration for the URL. If None, duration defaults to 24hrs.
+    :param kwargs: Passed to ``Blob.generate_signed_url``
     :return str: Signed URL of the blob
     """
     expiration = expiration or timedelta(hours=24)
     blob = get_blob(instance, field_name)
     if blob is not None:
-        return blob.generate_signed_url(expiration=expiration, **kwargs)
+        return signing.generate_signed_url(blob, expiration=expiration, **kwargs)
 
 
 def get_signed_download_url(instance, field_name, **kwargs):

@@ -5,12 +5,20 @@ import os
 import tempfile
 from uuid import uuid4
 
+from django.core.files.storage import storages
 from django.test import SimpleTestCase, TestCase
 from google.cloud import storage
+import requests
 
 from django_gcp.exceptions import AttemptedOverwriteError, MissingBlobError
 from django_gcp.storage.blob_utils import get_blob
-from django_gcp.storage.operations import copy_blob, delete_blob, get_generations, uploaded_blob
+from django_gcp.storage.operations import (
+    copy_blob,
+    delete_blob,
+    get_generations,
+    get_signed_upload_url,
+    uploaded_blob,
+)
 from tests.server.example.models import ExampleBlobFieldModel
 
 
@@ -192,6 +200,48 @@ class TestStorageOperations(StorageOperationsMixin, SimpleTestCase):
         self.assertEqual(len(generations), 2)
         self.assertIn(first_version.generation, generations)
         self.assertIn(second_version.generation, generations)
+
+
+class TestSignedUrlRoundTrip(StorageOperationsMixin, SimpleTestCase):
+    """Signed URLs are accepted by Cloud Storage itself
+
+    Uses the default store from the test settings, so the URLs are signed in whichever mode
+    the environment selects (keyless unless DJANGO_GCP_TEST_SIGN_WITH_PRIVATE_KEY is set).
+    """
+
+    def test_upload_then_download_through_signed_urls(self):
+        """Only Cloud Storage can say whether a signature is valid. Every other signing test
+        checks the signature against a key held by the test; this one proves that a URL signed
+        for upload and a URL signed for download are both honoured by the real service, which
+        is the whole purpose of signing.
+        """
+        store = storages["default"]
+        blob_name = self._prefix_blob_name("test_upload_then_download_through_signed_urls.bin")
+        content = os.urandom(256)
+        max_size_bytes = 1024
+        self.addCleanup(delete_blob, store.bucket, blob_name, ignore_missing=True)
+
+        upload_url = get_signed_upload_url(
+            store.bucket,
+            blob_name,
+            max_size_bytes=max_size_bytes,
+            content_type="application/octet-stream",
+            version="v4",
+        )
+        upload = requests.put(
+            upload_url,
+            data=content,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Goog-Content-Length-Range": f"0,{max_size_bytes}",
+            },
+            timeout=30,
+        )
+        self.assertEqual(upload.status_code, 200, upload.text)
+
+        download = requests.get(store.url(blob_name), timeout=30)
+        self.assertEqual(download.status_code, 200, download.text)
+        self.assertEqual(download.content, content)
 
 
 class TestStorageOperationsWithDatabase(StorageOperationsMixin, TestCase):

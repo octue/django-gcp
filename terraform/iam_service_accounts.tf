@@ -33,3 +33,19 @@ resource "google_service_account_iam_binding" "invoker_token_creators" {
     "serviceAccount:${google_service_account.dev_lukasvinclav.email}",
   ]
 }
+
+
+# Allow each developer service account to sign blobs as itself through the IAM signBlob API, so that
+# developers can run the live storage tests in the default (keyless) signing mode of django-gcp
+resource "google_service_account_iam_member" "dev_thclark_sign_blob" {
+  service_account_id = google_service_account.dev_thclark.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.dev_thclark.email}"
+}
+
+
+resource "google_service_account_iam_member" "dev_lukasvinclav_sign_blob" {
+  service_account_id = google_service_account.dev_lukasvinclav.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.dev_lukasvinclav.email}"
+}
