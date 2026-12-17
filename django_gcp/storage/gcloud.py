@@ -1,6 +1,8 @@
 import logging
 import mimetypes
+import sys
 from tempfile import SpooledTemporaryFile
+import warnings
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousOperation
@@ -12,6 +14,8 @@ from google.cloud.exceptions import NotFound
 from google.cloud.storage import Blob, Client
 from google.cloud.storage.blob import _quote
 
+from django_gcp.exceptions import IncompleteClearWarning
+
 from .compress import CompressedFileMixin, CompressStorageMixin
 from .settings import StorageSettings
 from .utils import clean_name, get_available_overwrite_name, safe_join, to_bytes
@@ -21,6 +25,23 @@ CONTENT_TYPE = "content_type"
 
 
 logger = logging.getLogger(__name__)
+
+COLLECTSTATIC_MODULE = "django.contrib.staticfiles.management.commands.collectstatic"
+
+
+def _is_called_by_collectstatic_clear():
+    """Return True if the caller is being run by the ``--clear`` option of Django's collectstatic command
+
+    The command gives a store no indication that it is clearing, so the call stack is searched
+    for the method of the command which clears a directory. A subclass of the command which
+    replaces that method is not detected.
+    """
+    frame = sys._getframe(1)  # pylint: disable=protected-access
+    while frame is not None:
+        if frame.f_code.co_name == "clear_dir" and frame.f_globals.get("__name__") == COLLECTSTATIC_MODULE:
+            return True
+        frame = frame.f_back
+    return False
 
 
 class GoogleCloudFile(CompressedFileMixin, File):
@@ -371,3 +392,27 @@ class GoogleCloudStaticStorage(GoogleCloudStorage):  # pylint: disable=abstract-
                 "You cannot instantiate GoogleCloudStaticStorage with a store_key other than 'staticfiles'"
             )
         super().__init__(store_key="staticfiles", **overrides)
+
+    def listdir(self, path):
+        """List the store, warning if ``collectstatic --clear`` is about to leave files beneath directories
+
+        To clear a store, the command lists it, deletes the files listed, then descends into
+        each directory listed only if ``exists`` reports that the directory exists. Cloud
+        Storage has no directories, so ``exists`` reports that it does not, and the files
+        beneath it are left in place. See https://github.com/octue/django-gcp/issues/125
+        """
+        directories, files = super().listdir(path)
+
+        if directories and _is_called_by_collectstatic_clear():
+            prefix = self._normalize_name(clean_name(path))
+            root = f"gs://{self.bucket.name}/{prefix}".rstrip("/")
+            names = ", ".join(f"{root}/{directory}/" for directory in sorted(directories))
+            warnings.warn(
+                f"collectstatic --clear deletes only the files directly beneath {root}/. "
+                f"Files beneath the following directories are not deleted: {names}. Files that are no "
+                "longer collected remain there until you delete them from the bucket directly.",
+                IncompleteClearWarning,
+                stacklevel=2,
+            )
+
+        return directories, files

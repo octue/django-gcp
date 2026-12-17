@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       debug_enabled:
-        description: 'Enable tmate debug'
+        description: "Enable tmate debug"
         type: boolean
         default: false
 
@@ -54,9 +54,17 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          # Keep this version in step with the uv version shipped in the dev image
+          version: "0.13.12"
           enable-cache: true
-          cache-dependency-glob: 'pyproject.toml'
+          cache-dependency-glob: "pyproject.toml"
           python-version: 3.13
+
+      # Keep this version in step with the biome version shipped in the dev image (see the release notes of the image named in .devcontainer/Dockerfile)
+      - name: Install biome
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/biome "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.10/biome-linux-x64"
+          sudo chmod +x /usr/local/bin/biome
 
       - name: Run precommit
         run: SKIP=build-docs,check-branch-name,terraform_fmt,terraform_tflint,terraform_validate uv run pre-commit run --all-files
@@ -78,8 +86,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          # Keep this version in step with the uv version shipped in the dev image
+          version: "0.13.12"
           enable-cache: true
-          cache-dependency-glob: 'pyproject.toml'
+          cache-dependency-glob: "pyproject.toml"
           python-version: 3.13
 
       - name: Build a binary wheel and a source tarball
@@ -101,10 +111,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.12', '3.13']
-        # pyproject allows Django <6.2; add '>=6.1,<6.2' here once Django 6.1 ships.
-        django-version: ['>=5.2,<5.3', '>=6.0,<6.1']
-        database-engine: ['sqlite', 'postgres']
+        python-version: ["3.12", "3.13"]
+        # pyproject allows Django <6.2; add the next minor version here once it ships.
+        django-version: [">=5.2,<5.3", ">=6.0,<6.1", ">=6.1,<6.2"]
+        database-engine: ["sqlite", "postgres"]
         os: [ubuntu-latest] # [ubuntu-latest, windows-latest, macos-latest] for full coverage but this gets expensive quickly
 
     permissions:
@@ -113,8 +123,8 @@ jobs:
 
     services:
       postgres:
-        # Django 5.2+ requires PostgreSQL 14+; pin a major version that comfortably covers it.
-        image: kartoza/postgis:16
+        # Django 6.1 requires PostgreSQL 15+; keep this in step with the db service in .devcontainer/docker-compose.yml
+        image: kartoza/postgis:18-3.7
         env:
           POSTGRES_DB: postgres_db
           POSTGRES_USER: postgres_user
@@ -165,8 +175,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          # Keep this version in step with the uv version shipped in the dev image
+          version: "0.13.12"
           enable-cache: true
-          cache-dependency-glob: 'pyproject.toml'
+          cache-dependency-glob: "pyproject.toml"
           python-version: ${{ matrix.python-version }}
 
       - name: Install the project

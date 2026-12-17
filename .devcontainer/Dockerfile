@@ -1,43 +1,34 @@
-FROM windpioneers/gdal-python:rational-swordtail-gdal-3.10.0-python-3.13-dev
+# The windpioneers dev image provides python, uv, node (LTS), zsh with oh-my-zsh, biome, ruff, direnv,
+# actionlint, shellcheck and the austin profiler.
+#   Find releases at https://github.com/windpioneers/gdal-python/releases
+FROM windpioneers/gdal-python:identical-worm-gdal-3.13.3-python-3.13-dev
 
-# Bust any pre-existing apt cache
-#     Solves https://askubuntu.com/questions/1388000/failed-to-fetch-deb-debian-org-debian-pool-main-l-linux-linux-libc-dev-5-10-70-1
-#     Overcomes the fact that yarn don't bother putting their keys on the ring (required for installing sshd feature)...
-#     https://github.com/yarnpkg/yarn/issues/7866#issuecomment-1404052064
-RUN curl -sS https://dl.yarnpkg.com/debian/pubkey.gpg | sudo gpg --dearmour -o "/usr/share/keyrings/yarn-keyring.gpg" & \
-    echo "deb [signed-by=/usr/share/keyrings/yarn-keyring.gpg] https://dl.yarnpkg.com/debian stable main" | tee /etc/apt/sources.list.d/yarn.list & \
-    gpg --refresh-keys & \
-    apt-get update -y
-
-# Use system environment for UV instead of .venv (we're already in a devcontainer)
+# Install the project into the system environment instead of a .venv (the container is already isolated)
 ENV UV_PROJECT_ENVIRONMENT="/usr/local/"
 
-ENV PROMPT_COMMAND='history -a'
+# Store zsh history in a directory mapped from the host (see docker-compose.developer-example.yml),
+# so that history persists over container rebuilds
 ENV HISTFILE=/command-history/.zsh_history
 
-# Install terraform-docs
-RUN curl -sSLo ./terraform-docs.tar.gz https://terraform-docs.io/dl/v0.17.0/terraform-docs-v0.17.0-$(uname)-amd64.tar.gz && \
-    tar -xzf terraform-docs.tar.gz && \
-    chmod +x terraform-docs && \
-    mv terraform-docs /usr/bin/terraform-docs
-
-# Install tflint
-RUN curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
-
-# Install trivy
-# RUN curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.67.2
+# Install tflint (used by the terraform_tflint pre-commit hook)
+ARG TFLINT_VERSION=v0.66.0
+RUN arch="$(dpkg --print-architecture)" && \
+    curl -fsSLo /tmp/tflint.zip "https://github.com/terraform-linters/tflint/releases/download/${TFLINT_VERSION}/tflint_linux_${arch}.zip" && \
+    unzip -o /tmp/tflint.zip -d /usr/local/bin && \
+    chmod +x /usr/local/bin/tflint && \
+    rm /tmp/tflint.zip
 
 # Install apt packages used by Claude Code features
 # bubblewrap: process sandbox (reduced capability in containers)
 # socat: proxied network access for domain allowlists
 # jq: useful for writing hooks directly in settings.json
-RUN apt-get update -y && apt-get install -y jq bubblewrap socat
+RUN apt-get update -y && \
+    apt-get install -y --no-install-recommends jq bubblewrap socat && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
-# Ensure vscode user owns its bin and share directories
-RUN mkdir -p ~/.local/share ~/.local/bin && chown -R vscode:vscode ~/.local
+# Ensure the vscode user owns its local bin and share directories (used by `uv tool install` and Claude Code)
+RUN mkdir -p /home/vscode/.local/share /home/vscode/.local/bin && \
+    chown -R vscode:vscode /home/vscode/.local
 
 USER vscode
-
-# Install claude code as vscode so autoupdate works
-# RUN curl -fsSL https://claude.ai/install.sh | bash
-# ENV PATH="/home/vscode/.local/bin:${PATH}"

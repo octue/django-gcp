@@ -111,7 +111,8 @@ from django_gcp.events.utils import get_event_url
 get_event_url(
     "the-kind",
     "the-reference",
-    event_parameters={"a": "parameter"},  # Encoded as a querystring and decoded back to a dict by the events endpoint. Keep it short!
+    # Encoded as a querystring and decoded back to a dict by the events endpoint. Keep it short!
+    event_parameters={"a": "parameter"},
     url_namespace="gcp-events",  # You only need to edit this if you define your own urlpatterns with a different namespace
 )
 ```
@@ -139,6 +140,9 @@ necessary, though you may keep one as defence-in-depth.
         base_url="https://somewhere.else.com",
     )
     ```
+
+    A trailing slash on the base URL is removed before the endpoint path is appended, so
+    `https://somewhere.else.com/` and `https://somewhere.else.com` generate the same URL.
 
 ## Generating and consuming Pub/Sub messages
 

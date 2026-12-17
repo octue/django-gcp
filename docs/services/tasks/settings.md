@@ -18,6 +18,9 @@ Type: `string` (required)
 The base URL of the server to which tasks will be pushed. In production, this needs to be set
 to the URL of your worker service (see [Deploying workers](workers.md)).
 
+A trailing slash on the domain is removed before the task endpoint path is appended, so
+`https://worker.myapp.com/` and `https://worker.myapp.com` generate the same task URLs.
+
 !!! tip
 
     In local development, set up [localtunnel](https://github.com/localtunnel/localtunnel) and
