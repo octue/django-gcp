@@ -88,6 +88,50 @@ STATIC_ROOT = "/static/"
     what `manage.py collectstatic` reads for static uploads. These alias names are fixed by
     Django convention; extra stores can use any name you like.
 
+### Collecting static files
+
+With the `"staticfiles"` alias in place, Django's own command uploads your static files to
+the static bucket:
+
+```bash
+python manage.py collectstatic
+```
+
+On each run, the command uploads the files that are new and the files whose source is more
+recent than the object in the bucket. It leaves all other objects untouched, including
+objects that correspond to static files which you have since removed from your project.
+
+!!! warning
+
+    `collectstatic --clear` does not fully clear a bucket. It deletes only the objects at the
+    root of the bucket, and leaves every object beneath a directory in place, so static files
+    that you have removed from your project remain in the bucket.
+
+    This happens because the command descends into a directory only if the store reports
+    that the directory exists, and Cloud Storage has no directories: given an object named
+    `css/site.css`, no object named `css` exists. The store reports this faithfully, rather
+    than imitating a filesystem.
+
+    When the command leaves objects behind in this way, the store issues an
+    `IncompleteClearWarning` (from `django_gcp.exceptions`) that gives the full path of each
+    directory concerned.
+
+To remove static files that are no longer collected, delete the objects from the bucket
+directly, then collect again. For example, to delete one directory or every object:
+
+```bash
+gcloud storage rm --recursive gs://app-assets-environment-static/removed_app/
+gcloud storage rm "gs://app-assets-environment-static/**"
+```
+
+If the store has a [`location`](#location), its static files lie beneath that path, so
+include it in these commands: the second command would otherwise delete objects outside the
+location too.
+
+Deleting every object leaves a site without static files until the next collection
+completes. A command that collects more quickly and clears at every depth is planned in
+[issue 127](https://github.com/octue/django-gcp/issues/127).
+
 ## Default and extra stores
 
 Any number of extra stores can be added, each corresponding to a different bucket in GCS. Just
@@ -166,6 +210,9 @@ You will need to:
     enabled on your bucket, an unrelated failure in the model `save()` process would otherwise
     prevent future uploads to the same pathname.
 
+To accept direct uploads of files that no model registers, see
+[Direct uploads without a BlobField](#direct-uploads-without-a-blobfield).
+
 !!! warning
 
     Migrating from an existing `FileField` to a `BlobField` is possible but a bit tricky. We
@@ -202,6 +249,95 @@ available as methods on models via `django_gcp.storage.blob_utils.BlobFieldMixin
     Downloading blob contents on the server reintroduces the memory, disk and time costs
     that direct-to-cloud upload avoids. Keep server-side processing to small files, or
     dispatch processing of large files to a [task](tasks/index.md).
+
+## Direct uploads without a BlobField
+
+A `BlobField` is the recommended way to accept direct uploads, because it records each blob
+in the database and moves it out of the ingress location on save. Some clients cannot use
+it: for example, a separate service that uploads files which no model in your project
+registers. For these cases, write a view in your own project that returns a signed upload
+URL, using the same `get_signed_upload_url` operation that `BlobField` uses.
+
+This library deliberately provides no such endpoint. The decision of who may upload, to
+which location and within what limits belongs to your project, which already has an
+authentication and permissions system to express it.
+
+```python
+import datetime
+import uuid
+
+from django.contrib.auth.decorators import login_required
+from django.core.files.storage import storages
+from django.http import JsonResponse
+from django.views.decorators.http import require_POST
+
+from django_gcp.storage.operations import get_signed_upload_url
+
+MAX_SIZE_BYTES = 50 * 1024 * 1024
+CONTENT_TYPE = "application/octet-stream"
+
+
+@login_required
+@require_POST
+def get_direct_upload_url(request):
+    """Respond with a signed URL allowing the authenticated user to upload one object"""
+    blob_name = f"direct-uploads/{request.user.pk}/{uuid.uuid4()}"
+
+    url = get_signed_upload_url(
+        storages["default"].bucket,
+        blob_name,
+        timedelta=datetime.timedelta(minutes=5),
+        max_size_bytes=MAX_SIZE_BYTES,
+        content_type=CONTENT_TYPE,
+        headers={"x-goog-if-generation-match": "0"},
+    )
+
+    return JsonResponse(
+        {
+            "url": url,
+            "path": blob_name,
+            "headers": {
+                "Content-Type": CONTENT_TYPE,
+                "X-Goog-Content-Length-Range": f"0,{MAX_SIZE_BYTES}",
+                "x-goog-if-generation-match": "0",
+            },
+        }
+    )
+```
+
+The client uploads the file with a `PUT` request to `url`, sending exactly the returned
+`headers`. All three headers are part of the signature, so Cloud Storage rejects a request
+that omits or alters any of them.
+
+Each choice in this view closes a specific weakness, so keep all of them when adapting it:
+
+- **The view authenticates the caller.** Replace `login_required` with whatever
+  authentication and permission checks your project applies to the uploading client. An
+  unauthenticated signing endpoint allows anyone to write to your bucket.
+- **The server chooses the object name.** A name supplied by the client can contain path
+  separators, `..` segments or control characters, which endanger any consumer that maps
+  object names onto a filesystem. If you need the original filename, accept it as a separate
+  value, validate it, and store it in your database.
+- **The content type is fixed.** A client that chooses the content type can upload HTML or
+  SVG, which executes scripts in the browser of anyone to whom the object is later served.
+  If you need other content types, select from an allow-list on the server.
+- **The size is limited.** Without `max_size_bytes`, a caller can fill your bucket at your
+  expense.
+- **The object can be written only once.** The `x-goog-if-generation-match: 0` header makes
+  Cloud Storage refuse the upload if the object already exists. Without it, the client can
+  replace the object, after you have validated it, at any time until the URL expires.
+- **The URL expires quickly.** The client should request the URL immediately before
+  uploading, so a few minutes suffice.
+
+Uploads made in this way are not tracked by the database, and
+[`cleanup_tmp_files`](#cleaning-up-temporary-uploads) does not remove them. Record the
+returned `path` when the client reports a successful upload, and set an
+[object lifecycle rule](https://cloud.google.com/storage/docs/lifecycle) on the prefix if
+abandoned uploads must be deleted.
+
+If a browser on another origin calls the view or uploads to the bucket, you must also
+configure [cross-origin resource sharing](https://cloud.google.com/storage/docs/cross-origin)
+on the bucket, and cross-origin access to the view itself.
 
 ## FileField storage
 
@@ -521,6 +657,22 @@ temporary blobs older than 24 hours in a given store, and deletes them if passed
 ```bash
 python manage.py cleanup_tmp_files default --delete
 ```
+
+Without the `--delete` flag, the command only lists the temporary blobs it would delete.
+The command lists every version of each temporary blob and deletes each one by generation, so
+it also removes noncurrent temporary versions on buckets with object versioning enabled.
+Deployments on versioned buckets should run the command once with `--delete` after upgrading,
+because earlier releases could leave a full-size noncurrent copy of every moved upload behind
+under its temporary path.
+
+Moving a blob, whether through the `BlobField` ingress described above or by calling
+`copy_blob` with `move=True`, copies the live generation of the source and then deletes that
+same generation by generation.
+On a versioned bucket, the moved source generation is therefore removed permanently and is no
+longer recoverable as a noncurrent version, while any older noncurrent generations at the
+source name are left in place.
+On a bucket with a soft delete policy, a permanently deleted generation is retained, and
+billed, for the soft delete retention period, as with any other permanent deletion.
 
 ## Configuration in 0.24 and below
 

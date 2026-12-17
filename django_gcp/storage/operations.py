@@ -105,7 +105,12 @@ def copy_blob(
     :param destination_bucket_name: The google.cloud.storage.bucket object you're copying to
     :param destination_blob_name: The name of the new GCS object eg "path/in/bucket/destination-blob-name.txt"
     :param overwrite: If True, allows an existing destination file to be overwritten
-    :param move: If True, removes the source blob after copy (ie moves it rather than duplicating it)
+    :param move: If True, removes the source blob after copy (ie moves it rather than duplicating it).
+        The generation that was copied is deleted by generation, so on a bucket with object
+        versioning the moved source is removed permanently rather than left behind as a
+        noncurrent version. Older noncurrent generations of the source are left in place.
+        On a bucket with a soft delete policy, the deleted generation is retained (and billed)
+        for the soft delete retention period, as with any permanent deletion.
     :param attributes: A dict of values used to update attributes of the destination blob (eg {"content_type": "image/png"})
     """
 
@@ -124,12 +129,23 @@ def copy_blob(
         extra_args["if_generation_match"] = destination_generation_match_precondition
 
     try:
+        # Reload the source to obtain its generation, so that the generation
+        # copied is the generation deleted below, even if the source is
+        # overwritten in between. A missing source raises NotFound here.
+        # This adds one metadata request per copy.
+        source_blob.reload()
+        extra_args["source_generation"] = source_blob.generation
+
         destination_blob = source_bucket.copy_blob(source_blob, destination_bucket, destination_blob_name, **extra_args)
 
         verb = "copied"
         if move:
             verb = "moved"
-            source_bucket.delete_blob(source_blob_name)
+            # Delete by generation: on a versioned bucket, a delete without
+            # a generation only turns the live version into a noncurrent
+            # version, which is still stored and billed. Deleting with a
+            # generation is also valid on unversioned buckets.
+            source_bucket.delete_blob(source_blob_name, generation=source_blob.generation)
 
         logger.info(
             "Blob %s in bucket %s %s to blob %s in bucket %s",
@@ -191,7 +207,15 @@ def get_generations(bucket, blob_name):
     :param blob_name: The name of the blob to be deleted eg "path/in/bucket/your-object-name.txt"
     """
 
-    return list(bucket.client.list_blobs(bucket.name, versions=True, prefix=blob_name))
+    # Listing by prefix also returns generations of any other blob whose
+    # name starts with the same string (``a.txt`` also matches
+    # ``a.txt.bak``), so keep only exact name matches, oldest first.
+    generations = [
+        blob
+        for blob in bucket.client.list_blobs(bucket.name, versions=True, prefix=blob_name)
+        if blob.name == blob_name
+    ]
+    return sorted(generations, key=lambda blob: blob.generation)
 
 
 def get_signed_upload_url(bucket, blob_name, timedelta=None, max_size_bytes=UNLIMITED_MAX_SIZE, **kwargs):
