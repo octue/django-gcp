@@ -88,6 +88,95 @@ STATIC_ROOT = "/static/"
     what `manage.py collectstatic` reads for static uploads. These alias names are fixed by
     Django convention; extra stores can use any name you like.
 
+### Collecting static files
+
+With the `"staticfiles"` alias in place, the `collect_gcp_static` command uploads your
+static files to the static bucket:
+
+```bash
+python manage.py collect_gcp_static
+```
+
+We recommend this command in place of Django's own `collectstatic` command wherever the
+`"staticfiles"` store is a `GoogleCloudStorage`. It accepts the options of `collectstatic`
+(`--noinput`, `--ignore`, `--no-default-ignore`, `--dry-run` and `--no-post-process`), and
+it leaves `collectstatic` itself untouched, so it does not depend on the order of
+`INSTALLED_APPS`.
+
+The command lists the bucket once, without a delimiter, and decides from that listing which
+files to skip, upload and delete, so a run in which nothing has changed makes a number of
+requests that does not grow with the number of static files, apart from the paging of the
+listing. A file is skipped where the MD5 hash of its source equals the hash of the stored
+object, rather than where its source is no more recent than the object, because
+modification times are unreliable in container builds, where every file may carry the time
+of the build. Where the [`gzip`](#gzip) option of the store compresses an upload, the hash
+of the source file is recorded in the metadata of the object, because the hash of the
+stored object is then the hash of the compressed contents. Changed files are uploaded
+concurrently, and the `--workers` option sets how many uploads or deletions run at once
+(the default is 8).
+
+To remove the objects that correspond to static files which you have since removed from
+your project, run the command with `--clear` (or, equivalently, `--prune`):
+
+```bash
+python manage.py collect_gcp_static --clear
+```
+
+Because the listing is flat, this removes objects at every depth. It deletes only the
+objects that are no longer collected, and it deletes them after the uploads complete, so
+the bucket always holds a complete set of static files. Objects outside the
+[`location`](#location) of the store are never deleted. Without `--clear`, objects that
+correspond to no collected file are left untouched.
+
+The command refuses to run where the `"staticfiles"` store is not a `GoogleCloudStorage`,
+where `--link` is given (symbolic links cannot be created in a bucket), or where the store
+post-processes collected files by defining a `post_process` method, as a manifest storage
+does. In the last case, run with `--no-post-process` to collect the files without
+post-processing, or use Django's `collectstatic` command.
+
+Django's own command also uploads your static files to the static bucket:
+
+```bash
+python manage.py collectstatic
+```
+
+On each run, it uploads the files that are new and the files whose source is more recent
+than the object in the bucket, asking the store about every file in turn. It leaves all
+other objects untouched, including objects that correspond to static files which you have
+since removed from your project.
+
+!!! warning
+
+    `collectstatic --clear` does not fully clear a bucket. It deletes only the objects at the
+    root of the bucket, and leaves every object beneath a directory in place, so static files
+    that you have removed from your project remain in the bucket.
+
+    This happens because the command descends into a directory only if the store reports
+    that the directory exists, and Cloud Storage has no directories: given an object named
+    `css/site.css`, no object named `css` exists. The store reports this faithfully, rather
+    than imitating a filesystem.
+
+    When the command leaves objects behind in this way, the store issues an
+    `IncompleteClearWarning` (from `django_gcp.exceptions`) that gives the full path of each
+    directory concerned.
+
+To remove static files that are no longer collected without using `collect_gcp_static
+--clear`, delete the objects from the bucket directly, then collect again. For example, to
+delete one directory or every object:
+
+```bash
+gcloud storage rm --recursive gs://app-assets-environment-static/removed_app/
+gcloud storage rm "gs://app-assets-environment-static/**"
+```
+
+If the store has a [`location`](#location), its static files lie beneath that path, so
+include it in these commands: the second command would otherwise delete objects outside the
+location too.
+
+Deleting every object leaves a site without static files until the next collection
+completes, which is why `collect_gcp_static --clear` deletes only the objects that are no
+longer collected, and only after the uploads complete.
+
 ## Default and extra stores
 
 Any number of extra stores can be added, each corresponding to a different bucket in GCS. Just
@@ -166,6 +255,9 @@ You will need to:
     enabled on your bucket, an unrelated failure in the model `save()` process would otherwise
     prevent future uploads to the same pathname.
 
+To accept direct uploads of files that no model registers, see
+[Direct uploads without a BlobField](#direct-uploads-without-a-blobfield).
+
 !!! warning
 
     Migrating from an existing `FileField` to a `BlobField` is possible but a bit tricky. We
@@ -202,6 +294,95 @@ available as methods on models via `django_gcp.storage.blob_utils.BlobFieldMixin
     Downloading blob contents on the server reintroduces the memory, disk and time costs
     that direct-to-cloud upload avoids. Keep server-side processing to small files, or
     dispatch processing of large files to a [task](tasks/index.md).
+
+## Direct uploads without a BlobField
+
+A `BlobField` is the recommended way to accept direct uploads, because it records each blob
+in the database and moves it out of the ingress location on save. Some clients cannot use
+it: for example, a separate service that uploads files which no model in your project
+registers. For these cases, write a view in your own project that returns a signed upload
+URL, using the same `get_signed_upload_url` operation that `BlobField` uses.
+
+This library deliberately provides no such endpoint. The decision of who may upload, to
+which location and within what limits belongs to your project, which already has an
+authentication and permissions system to express it.
+
+```python
+import datetime
+import uuid
+
+from django.contrib.auth.decorators import login_required
+from django.core.files.storage import storages
+from django.http import JsonResponse
+from django.views.decorators.http import require_POST
+
+from django_gcp.storage.operations import get_signed_upload_url
+
+MAX_SIZE_BYTES = 50 * 1024 * 1024
+CONTENT_TYPE = "application/octet-stream"
+
+
+@login_required
+@require_POST
+def get_direct_upload_url(request):
+    """Respond with a signed URL allowing the authenticated user to upload one object"""
+    blob_name = f"direct-uploads/{request.user.pk}/{uuid.uuid4()}"
+
+    url = get_signed_upload_url(
+        storages["default"].bucket,
+        blob_name,
+        timedelta=datetime.timedelta(minutes=5),
+        max_size_bytes=MAX_SIZE_BYTES,
+        content_type=CONTENT_TYPE,
+        headers={"x-goog-if-generation-match": "0"},
+    )
+
+    return JsonResponse(
+        {
+            "url": url,
+            "path": blob_name,
+            "headers": {
+                "Content-Type": CONTENT_TYPE,
+                "X-Goog-Content-Length-Range": f"0,{MAX_SIZE_BYTES}",
+                "x-goog-if-generation-match": "0",
+            },
+        }
+    )
+```
+
+The client uploads the file with a `PUT` request to `url`, sending exactly the returned
+`headers`. All three headers are part of the signature, so Cloud Storage rejects a request
+that omits or alters any of them.
+
+Each choice in this view closes a specific weakness, so keep all of them when adapting it:
+
+- **The view authenticates the caller.** Replace `login_required` with whatever
+  authentication and permission checks your project applies to the uploading client. An
+  unauthenticated signing endpoint allows anyone to write to your bucket.
+- **The server chooses the object name.** A name supplied by the client can contain path
+  separators, `..` segments or control characters, which endanger any consumer that maps
+  object names onto a filesystem. If you need the original filename, accept it as a separate
+  value, validate it, and store it in your database.
+- **The content type is fixed.** A client that chooses the content type can upload HTML or
+  SVG, which executes scripts in the browser of anyone to whom the object is later served.
+  If you need other content types, select from an allow-list on the server.
+- **The size is limited.** Without `max_size_bytes`, a caller can fill your bucket at your
+  expense.
+- **The object can be written only once.** The `x-goog-if-generation-match: 0` header makes
+  Cloud Storage refuse the upload if the object already exists. Without it, the client can
+  replace the object, after you have validated it, at any time until the URL expires.
+- **The URL expires quickly.** The client should request the URL immediately before
+  uploading, so a few minutes suffice.
+
+Uploads made in this way are not tracked by the database, and
+[`cleanup_tmp_files`](#cleaning-up-temporary-uploads) does not remove them. Record the
+returned `path` when the client reports a successful upload, and set an
+[object lifecycle rule](https://cloud.google.com/storage/docs/lifecycle) on the prefix if
+abandoned uploads must be deleted.
+
+If a browser on another origin calls the view or uploads to the bucket, you must also
+configure [cross-origin resource sharing](https://cloud.google.com/storage/docs/cross-origin)
+on the bucket, and cross-origin access to the view itself.
 
 ## FileField storage
 
