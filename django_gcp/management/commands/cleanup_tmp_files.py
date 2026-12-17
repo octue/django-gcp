@@ -21,8 +21,10 @@ class Command(BaseCommand):
         store = GoogleCloudStorage(store_key=store_key)
         bucket = store.bucket
 
-        # Filter blobs with name starting with '_tmp' and age over 24 hours
-        blob_list = bucket.list_blobs(prefix="_tmp")
+        # Filter blobs with name starting with '_tmp' and age over 24 hours.
+        # List all versions, so that noncurrent temporary blobs left behind
+        # on versioned buckets are included as well as live ones.
+        blob_list = bucket.list_blobs(prefix="_tmp", versions=True)
         tmp_files = []
         for blob in blob_list:
             age = datetime.now() - blob.time_created.replace(tzinfo=None)
@@ -37,5 +39,9 @@ class Command(BaseCommand):
 
         # Delete the temporary files if the --delete flag was passed
         if delete_files and tmp_files:
-            bucket.delete_blobs(tmp_files)
+            # Delete each blob by generation, so that noncurrent versions
+            # are removed permanently rather than merely made noncurrent
+            # (or left behind entirely) on a versioned bucket.
+            for blob in tmp_files:
+                bucket.delete_blob(blob.name, generation=blob.generation)
             print(f"Deleted {len(tmp_files)} temporary files")

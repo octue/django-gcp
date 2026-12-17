@@ -658,6 +658,22 @@ temporary blobs older than 24 hours in a given store, and deletes them if passed
 python manage.py cleanup_tmp_files default --delete
 ```
 
+Without the `--delete` flag, the command only lists the temporary blobs it would delete.
+The command lists every version of each temporary blob and deletes each one by generation, so
+it also removes noncurrent temporary versions on buckets with object versioning enabled.
+Deployments on versioned buckets should run the command once with `--delete` after upgrading,
+because earlier releases could leave a full-size noncurrent copy of every moved upload behind
+under its temporary path.
+
+Moving a blob, whether through the `BlobField` ingress described above or by calling
+`copy_blob` with `move=True`, copies the live generation of the source and then deletes that
+same generation by generation.
+On a versioned bucket, the moved source generation is therefore removed permanently and is no
+longer recoverable as a noncurrent version, while any older noncurrent generations at the
+source name are left in place.
+On a bucket with a soft delete policy, a permanently deleted generation is retained, and
+billed, for the soft delete retention period, as with any other permanent deletion.
+
 ## Configuration in 0.24 and below
 
 Prior to `django-gcp` 0.25, storage was configured via Django's deprecated

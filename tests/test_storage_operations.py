@@ -1,12 +1,15 @@
 # pylint: disable=missing-docstring
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import os
 import tempfile
+from unittest import mock
 from uuid import uuid4
 
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from google.cloud import storage
+from google.cloud.exceptions import NotFound
 
 from django_gcp.exceptions import AttemptedOverwriteError, MissingBlobError
 from django_gcp.storage.blob_utils import get_blob
@@ -78,6 +81,38 @@ class TestStorageOperations(StorageOperationsMixin, SimpleTestCase):
         # Ensure source gone and destination present
         self.assertFalse(source_blob.exists())
         self.assertTrue(destination_blob.exists())
+
+    def test_move_versioned_blob_removes_source_generation(self):
+        """Moving on a versioned bucket leaves no generation of the source"""
+        source_blob, destination_blob = self._copy(self.versioned_bucket, "test_move_versioned_blob", move=True)
+
+        self.assertFalse(source_blob.exists())
+        self.assertTrue(destination_blob.exists())
+        self.assertEqual(get_generations(self.versioned_bucket, source_blob.name), [])
+
+    def test_move_versioned_blob_with_older_generation_removes_only_live(self):
+        """Only the live generation is moved; older generations stay put"""
+        source_blob_name = self._prefix_blob_name("test_move_versioned_blob_with_older_generation.source.txt")
+        destination_blob_name = self._prefix_blob_name("test_move_versioned_blob_with_older_generation.destination.txt")
+        first_version = self._create_test_blob(self.versioned_bucket, source_blob_name, "first generation")
+        self._create_test_blob(self.versioned_bucket, source_blob_name, "second generation")
+
+        destination_blob = copy_blob(
+            self.versioned_bucket, source_blob_name, self.versioned_bucket, destination_blob_name, move=True
+        )
+
+        with destination_blob.open("r") as fp:
+            self.assertEqual(fp.read(), "second generation")
+        generations = [blob.generation for blob in get_generations(self.versioned_bucket, source_blob_name)]
+        self.assertEqual(generations, [first_version.generation])
+
+    def test_copy_versioned_blob_without_move_leaves_source(self):
+        source_blob, destination_blob = self._copy(self.versioned_bucket, "test_copy_versioned_blob")
+
+        self.assertTrue(source_blob.exists())
+        self.assertTrue(destination_blob.exists())
+        generations = [blob.generation for blob in get_generations(self.versioned_bucket, source_blob.name)]
+        self.assertEqual(generations, [source_blob.generation])
 
     def test_copy_blob_allows_overwrite(self):
         """Test that a blob can be overwritten if allowed"""
@@ -187,11 +222,12 @@ class TestStorageOperations(StorageOperationsMixin, SimpleTestCase):
             blob_name,
             content="second generation",
         )
+        # A blob whose name merely shares the prefix is not a generation
+        # of the blob under test, and must be excluded.
+        self._create_test_blob(self.versioned_bucket, f"{blob_name}.bak", content="prefix sibling")
         blobs = get_generations(self.versioned_bucket, blob_name)
         generations = [blob.generation for blob in blobs]
-        self.assertEqual(len(generations), 2)
-        self.assertIn(first_version.generation, generations)
-        self.assertIn(second_version.generation, generations)
+        self.assertEqual(generations, [first_version.generation, second_version.generation])
 
 
 class TestStorageOperationsWithDatabase(StorageOperationsMixin, TestCase):
@@ -229,3 +265,111 @@ class TestStorageOperationsWithDatabase(StorageOperationsMixin, TestCase):
                 with uploaded_blob(instance2, field_name, local_path, delete_on_exit=True) as value:
                     instance2.blob = value
                     instance2.save()
+
+
+class FakeBlob:
+    def __init__(self, name, generation=None, time_created=None, missing=False):
+        self.name = name
+        self.generation = generation
+        self.time_created = time_created
+        self.missing = missing
+
+    def reload(self):
+        if self.missing:
+            raise NotFound("missing")
+
+
+class FakeBucket:
+    def __init__(self, name="bucket", source_blob=None, listed=None):
+        self.name = name
+        self.source_blob = source_blob
+        self.listed = listed or []
+        self.copied = []
+        self.deleted = []
+        self.client = mock.Mock()
+        self.client.list_blobs.return_value = self.listed
+
+    def blob(self, name):
+        return self.source_blob
+
+    def copy_blob(self, blob, destination_bucket, new_name, **kwargs):
+        self.copied.append((blob, destination_bucket, new_name, kwargs))
+        return FakeBlob(new_name, generation=999)
+
+    def delete_blob(self, name, generation=None):
+        self.deleted.append((name, generation))
+
+    def list_blobs(self, prefix=None, versions=False):
+        self.listed_with = (prefix, versions)
+        return self.listed
+
+
+class TestStorageOperationsUnit(SimpleTestCase):
+    """Unit tests for the generation handling, without a live bucket"""
+
+    def test_move_copies_and_deletes_the_same_generation(self):
+        source = FakeBlob("source.txt", generation=123)
+        bucket = FakeBucket(source_blob=source)
+
+        copy_blob(bucket, "source.txt", bucket, "destination.txt", move=True)
+
+        self.assertEqual(bucket.copied[0][3]["source_generation"], 123)
+        self.assertEqual(bucket.deleted, [("source.txt", 123)])
+
+    def test_copy_without_move_does_not_delete_source(self):
+        source = FakeBlob("source.txt", generation=123)
+        bucket = FakeBucket(source_blob=source)
+
+        copy_blob(bucket, "source.txt", bucket, "destination.txt")
+
+        self.assertEqual(bucket.copied[0][3]["source_generation"], 123)
+        self.assertEqual(bucket.deleted, [])
+
+    def test_copy_missing_source_raises_missing_blob_error(self):
+        source = FakeBlob("source.txt", missing=True)
+        bucket = FakeBucket(source_blob=source)
+
+        with self.assertRaises(MissingBlobError):
+            copy_blob(bucket, "source.txt", bucket, "destination.txt", move=True)
+
+        self.assertEqual(bucket.copied, [])
+        self.assertEqual(bucket.deleted, [])
+
+    def test_get_generations_exact_name_sorted_by_generation(self):
+        listed = [
+            FakeBlob("a.txt", generation=30),
+            FakeBlob("a.txt.bak", generation=20),
+            FakeBlob("a.txt", generation=10),
+        ]
+        bucket = FakeBucket(name="versioned", listed=listed)
+
+        generations = get_generations(bucket, "a.txt")
+
+        bucket.client.list_blobs.assert_called_once_with("versioned", versions=True, prefix="a.txt")
+        self.assertEqual([blob.generation for blob in generations], [10, 30])
+
+    def test_cleanup_tmp_files_deletes_each_version_by_generation(self):
+        now = datetime.now(timezone.utc)
+        old_noncurrent = FakeBlob("_tmp/old", generation=11, time_created=now - timedelta(hours=25))
+        old_live = FakeBlob("_tmp/old", generation=12, time_created=now - timedelta(hours=25))
+        young = FakeBlob("_tmp/young", generation=13, time_created=now - timedelta(hours=1))
+        bucket = FakeBucket(listed=[old_noncurrent, old_live, young])
+        store = mock.Mock(bucket=bucket)
+
+        with mock.patch("django_gcp.management.commands.cleanup_tmp_files.GoogleCloudStorage", return_value=store):
+            call_command("cleanup_tmp_files", "default", "--delete")
+
+        self.assertEqual(bucket.listed_with, ("_tmp", True))
+        self.assertEqual(bucket.deleted, [("_tmp/old", 11), ("_tmp/old", 12)])
+
+    def test_cleanup_tmp_files_dry_run_deletes_nothing(self):
+        now = datetime.now(timezone.utc)
+        old = FakeBlob("_tmp/old", generation=11, time_created=now - timedelta(hours=25))
+        bucket = FakeBucket(listed=[old])
+        store = mock.Mock(bucket=bucket)
+
+        with mock.patch("django_gcp.management.commands.cleanup_tmp_files.GoogleCloudStorage", return_value=store):
+            call_command("cleanup_tmp_files", "default")
+
+        self.assertEqual(bucket.listed_with, ("_tmp", True))
+        self.assertEqual(bucket.deleted, [])
