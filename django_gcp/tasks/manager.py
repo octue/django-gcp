@@ -1,4 +1,3 @@
-import asyncio
 import logging
 
 from django.conf import settings
@@ -8,7 +7,6 @@ import grpc
 from django_gcp import exceptions
 
 from . import tasks
-from .clients import CloudScheduler, CloudSubscriber
 
 logger = logging.getLogger(__name__)
 
@@ -130,88 +128,3 @@ class TaskManager:
                 self.on_demand_tasks[name] = task_class
         else:
             logger.debug("Skipping registration of Task %s (because the task class is abstract)", name)
-
-    def create_scheduler_jobs(self, cleanup=False):
-        """Create a scheduler jobs in GCP for each PeriodicTask
-
-        Any existing scheduler jobs with the resource prefix will be removed
-
-        """
-        updated = []
-        removed = []
-
-        # TODO REFACTOR REQUEST In many places, 'scheduler jobs' (the actual name of the GCP resource)
-        # are referred to as 'schedules' or similar. Collapse all terminology onto 'scheduler jobs'
-        # so it's more intuitive to retermine what the resource is.
-
-        # TODO REFACTOR REQUEST It doesn't make sense that the client usage is split between
-        # here (for removing outdated scheduler jobs) and the task.schedule() method for creating
-        # scheduler jobs. Either add a `clean_resources` class method to the task to do the cleanup
-        # or move the creation code here.
-
-        for _, task_klass in self.periodic_tasks.items():
-            task = task_klass()
-            task.schedule()
-            updated.append(task.schedule_name)
-
-        if cleanup:
-            if self.resource_affix:
-                logger.debug("Cleaning up unused Scheduler Jobs")
-                client = CloudScheduler(location=self.region)
-                for job in client.list(prefix=self.resource_affix):
-                    schedule_name = job.name.split("/jobs/")[-1]
-                    if schedule_name not in updated:
-                        asyncio.run(client.delete(name=schedule_name))
-                        removed.append(schedule_name)
-            else:
-                logger.warning(
-                    "Cleanup of unused Scheduler Jobs was requested but skipped, because no resource affix was given - see the GCP_TASKS_RESOURCE_AFFIX docs for more details."
-                )
-        else:
-            logger.debug("Skipping cleanup of unused Scheduler Jobs")
-
-        return updated, removed
-
-    def create_pubsub_subscriptions(self, cleanup=False):
-        """Register all SubscriberTasks by creating push subscriptions for them on PubSub
-
-        Any existing PubSub subscriptions with the resource prefix will be removed from PubSub.
-
-        """
-        updated = []
-        removed = []
-
-        # TODO REFACTOR REQUEST It doesn't make sense that the client usage is split between
-        # here (for removing outdated subscriptions) and the task.register() method for creating
-        # subscriptions. Either add a `clean_resources` class method to the task to do the cleanup
-        # or move the creation code here.
-
-        for task_name, task_klass in self.subscriber_tasks.items():
-            task_klass().register()
-            updated.append(task_name)
-
-        async def _get_subscriptions():
-            names = []
-            async for subscription in client.list_subscriptions(prefix=self.resource_affix):
-                susbcription_name = subscription.name.rsplit("subscriptions/", 1)[-1]
-                task_name = subscription.push_config.push_endpoint.rsplit("/", 1)[-1]
-                names.append((susbcription_name, task_name))
-            return names
-
-        if cleanup:
-            if self.resource_affix:
-                logger.debug("Cleaning up unused PubSub Subscriptions")
-                client = CloudSubscriber()
-                for subscription_id, subscribed_task in asyncio.run(_get_subscriptions()):
-                    if subscribed_task not in updated:
-                        asyncio.run(client.delete_subscription(subscription_id=subscription_id))
-                        removed.append(subscribed_task)
-            else:
-                logger.warning(
-                    "Cleanup of unused PubSub Subscriptions was requested but skipped, because no resource affix was given - see the GCP_TASKS_RESOURCE_AFFIX docs for more details."
-                )
-
-        else:
-            logger.debug("Skipping cleanup of unused PubSub Subscriptions")
-
-        return updated, removed

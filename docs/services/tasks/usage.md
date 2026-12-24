@@ -27,60 +27,43 @@ class ExampleAppConfig(AppConfig):
 
 Note that this requires the task classes to be imported in `tasks/__init__.py`.
 
-## Creating resources with the `task_manager` command
+## Creating scheduler jobs and subscriptions with Terraform
 
 Periodic tasks are triggered by cron jobs in Google Cloud Scheduler, and subscriber tasks are
-triggered by Pub/Sub messages arriving at subscriptions. Neither of these resources is created
-implicitly: you may wish to manage them directly with Terraform, or you can create them from
-your registered task classes using the `task_manager` management command.
+triggered by Pub/Sub messages arriving at subscriptions. These resources are infrastructure, so
+they are not created by django-gcp: define them declaratively in Terraform (or equivalent
+infrastructure-as-code), where their state is visible to the tooling that owns it. This also
+means the webserver's service account does not need administrative IAM roles at runtime.
 
-!!! warning
+A scheduler job for a `PeriodicTask` posts to the task's endpoint, which is the
+`GCP_TASKS_DOMAIN` followed by the `tasks/<TaskName>` path. The job's schedule is the task's
+`run_every` cron expression, and its body is the JSON payload the task should receive:
 
-    The `create_scheduler_jobs` and `create_pubsub_subscriptions` actions are planned for
-    removal, because scheduler jobs and subscriptions are infrastructure and should be
-    defined declaratively (for example with Terraform's `google_cloud_scheduler_job` and
-    `google_pubsub_subscription` resources), not created imperatively by the webserver.
-    Prefer Terraform for new projects, and see
-    [issue #114](https://github.com/octue/django-gcp/issues/114) for the removal plan.
+```hcl
+resource "google_cloud_scheduler_job" "my_periodic_task" {
+  name     = "my-periodic-task"
+  schedule = "0 * * * *" # the task's run_every value
 
-The command takes one or more actions — `create_scheduler_jobs` and
-`create_pubsub_subscriptions` — and supports two options:
-
-- `--tasks-domain` overrides the `GCP_TASKS_DOMAIN` setting, so you can direct the created
-  resources at a specific worker domain.
-- `--cleanup` removes unused resources whose names are affixed with
-  `GCP_TASKS_RESOURCE_AFFIX` (see [Settings](settings.md)).
-
-### Scheduling periodic tasks
-
-To create or update the Cloud Scheduler jobs for your `PeriodicTask` classes:
-
-```bash
-python manage.py task_manager create_scheduler_jobs
+  http_target {
+    http_method = "POST"
+    uri         = "https://worker.example.com/tasks/MyPeriodicTask"
+    body        = base64encode(jsonencode({}))
+  }
+}
 ```
 
-!!! warning
+A push subscription for a `SubscriberTask` delivers messages from the task's topic to the
+`subscriber-tasks/<TaskName>` endpoint:
 
-    To create scheduler jobs, your service account needs the `cloudscheduler.update`
-    permission. Here is how to apply that to a service account using Terraform:
+```hcl
+resource "google_pubsub_subscription" "my_subscriber_task" {
+  name  = "my-subscriber-task"
+  topic = "my-topic" # the task's topic_id value
 
-    ```hcl
-    # Allow django-gcp tasks to create periodic tasks in google cloud scheduler
-    resource "google_project_iam_binding" "cloudscheduler_admin" {
-      project = var.project
-      role    = "roles/cloudscheduler.admin"
-      members = [
-        "serviceAccount:your-service-account@your-project.iam.gserviceaccount.com",
-      ]
-    }
-    ```
-
-### Setting up subscriber tasks
-
-To create the Pub/Sub subscriptions for your `SubscriberTask` classes:
-
-```bash
-python manage.py task_manager create_pubsub_subscriptions
+  push_config {
+    push_endpoint = "https://worker.example.com/subscriber-tasks/MySubscriberTask"
+  }
+}
 ```
 
 ## Enqueuing on-demand tasks
